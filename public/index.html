@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#173f39">
+  <title>منفذ — مساعد واتساب</title>
+  <link rel="stylesheet" href="/shoelace.css"><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/agent.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+<!-- THESIS: Ask across WhatsApp history or focus on named conversations, in a familiar chat workspace.
+OWN-WORLD: ManFath off-white, deep teal, Arsenica text and Thmanyah digits; Shoelace controls and Lucide icons.
+STORY: Start a saved agent session, select a WhatsApp chat, mention another customer, inspect their CRM details.
+FIRST VIEWPORT: Physical left 300px sidebar, sessions above WhatsApp chats; readable central thread and bottom composer; right CRM drawer on demand.
+FORM: User-pinned ChatGPT layout, code-led; no framework migration.
+FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, and DESIGN.md -->
+<a class="skip-link" href="#agent-input">انتقل إلى حقل السؤال</a>
+<div class="app-shell">
+  <aside class="sidebar" id="navigation" aria-label="الجلسات ومحادثات واتساب">
+    <div class="sidebar-close"><button id="close-navigation" class="icon-button" aria-label="إغلاق القائمة"><i data-icon="x"></i></button></div>
+    <sl-button id="new-session" variant="primary"><i slot="prefix" data-icon="plus"></i>جلسة جديدة</sl-button>
+    <section class="session-section" aria-labelledby="sessions-title"><h2 id="sessions-title">جلسات المساعد</h2><div id="session-list"><p class="sidebar-empty">جارٍ تحميل الجلسات…</p></div></section>
+    <section class="queue" aria-label="محادثات واتساب">
+      <div class="queue-heading"><h2>واتساب <span id="queue-total">—</span></h2><i data-icon="messages-square"></i></div>
+      <div class="search-wrap"><sl-input id="search" size="small" placeholder="ابحث عن شخص أو رسالة" aria-label="ابحث عن شخص أو رسالة" clearable><i slot="prefix" data-icon="search"></i></sl-input></div>
+      <div class="sidebar-filters"><sl-select id="status-filter" size="small" value="all" aria-label="تصفية حسب الحالة"><sl-option value="all">كل الحالات</sl-option><sl-option value="open">مفتوحة</sl-option><sl-option value="pending">قيد المتابعة</sl-option><sl-option value="resolved">مكتملة</sl-option><sl-option value="followups">متابعات</sl-option></sl-select><sl-select id="kind-filter" size="small" value="all" aria-label="نوع المحادثة"><sl-option value="all">الكل</sl-option><sl-option value="direct">الأشخاص</sl-option><sl-option value="group">المجموعات</sl-option></sl-select></div>
+      <div id="chat-list" class="chat-list" aria-live="polite"><div class="empty"><sl-spinner></sl-spinner><p>جارٍ فتح المحادثات…</p></div></div>
+      <div class="queue-footer"><span id="queue-showing"></span><sl-button id="load-chats" size="small" variant="text" hidden>تحميل المزيد</sl-button></div>
+    </section>
+    <div class="archive-controls"><button id="connection-button" class="connection"><span class="connection-dot"></span><span>الأرشيف المحلي<small id="sidebar-status">جارٍ الاتصال…</small></span><i data-icon="chevron-right"></i></button><sl-button id="sync" size="small"><i slot="prefix" data-icon="refresh-cw"></i>مزامنة واتساب</sl-button><span id="sync-time">جارٍ فحص الأرشيف…</span></div>
+  </aside>
+  <main class="main">
+    <header class="topbar"><button id="open-navigation" class="icon-button" aria-label="فتح القائمة" aria-controls="navigation" aria-expanded="false"><i data-icon="panel-left"></i></button><h1 id="page-title" dir="auto">جلسة جديدة</h1><div class="top-actions"><button id="details-button" class="icon-button" aria-label="تفاصيل المحادثة" aria-haspopup="dialog"><i data-icon="ellipsis"></i></button></div></header>
+    <div id="error-banner" class="error-banner" role="alert" hidden></div>
+    <div class="desk">
+      <section id="conversation" class="conversation" aria-label="سجل واتساب" tabindex="-1" hidden></section>
+      <section id="agent-thread" aria-label="جلسة المساعد"><div id="agent-messages" class="agent-messages" role="log" aria-label="المحادثة مع المساعد" aria-live="off"></div></section>
+      <div class="composer-wrap">
+        <p id="agent-progress" class="agent-progress" role="status" aria-live="polite"></p>
+        <p id="agent-error" class="agent-error" role="alert" hidden></p>
+        <sl-button id="retry-save" size="small" hidden>إعادة حفظ الجلسة</sl-button>
+        <form id="agent-form">
+          <div id="context-chips" class="context-chips" aria-label="المحادثات في النطاق"></div>
+          <sl-textarea id="agent-input" label="اسأل منفذ" placeholder="اسأل عن محادثاتك، أو اكتب @ لإضافة شخص…" rows="2" resize="auto" maxlength="12000"></sl-textarea>
+          <div id="mention-results" hidden><sl-select id="mention-picker" label="اختر محادثة لإضافتها" placeholder="اختر شخصاً أو مجموعة" size="small"></sl-select><p id="mention-status" role="status"></p></div>
+          <div class="agent-actions"><span id="agent-context"></span><sl-button id="mention-button" size="small" aria-label="إضافة محادثة إلى النطاق">@ إضافة محادثة</sl-button><sl-button id="agent-stop" size="small" hidden>إيقاف</sl-button><sl-button id="agent-send" type="submit" variant="primary" size="small"><i slot="prefix" data-icon="arrow-up"></i>إرسال</sl-button></div>
+        </form>
+        <p class="composer-help">المساعد لا يرسل رسائل واتساب. تُرسل نتائج البحث ذات الصلة إلى مزوّد النموذج.</p>
+      </div>
+    </div>
+  </main>
+</div>
+<sl-drawer id="crm-drawer" label="تفاصيل المحادثة" placement="start"><div id="inspector" class="inspector"></div></sl-drawer>
+<sl-dialog id="archive-dialog" label="أرشيفك المحلي"><div id="archive-info"></div><sl-button slot="footer" id="close-archive" variant="primary">تم</sl-button></sl-dialog>
+<div id="toast" role="status" hidden></div>
+</body>
+</html>
