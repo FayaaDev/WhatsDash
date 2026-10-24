@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAgentTools, agentResponse, normalizeBaseURL, type AgentEvent } from "./agent";
 import { Store, InputError } from "./store";
+import { MediaError } from "./linked-device";
 
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), "whatsdash-agent-"));
@@ -73,6 +74,35 @@ test("agent tools search live archives, paginate, emit sources and persist valid
     expect(() => store.searchMessages(new URLSearchParams("q=x&offset=-1"))).toThrow(InputError);
     expect(() => store.searchMessages(new URLSearchParams("q=x&sql=DELETE"))).toThrow(InputError);
   } finally { store.close(); rmSync(f.dir, { recursive: true, force: true }); }
+});
+
+test("agent retrieves uncaptioned videos with scoped downloads and reports media failures", async () => {
+  const f = fixture(), store = new Store(f.archive, f.crm), events: AgentEvent[] = [];
+  const db = new Database(f.archive);
+  db.query("UPDATE messages SET text=NULL,media_type='video' WHERE event_id='m1'").run();
+  db.close();
+  let calls = 0, unavailable = false;
+  const media = { prepare: async (jid: string, eventId: string) => {
+    calls++;
+    if (unavailable) throw new MediaError("WhatsApp has not supplied this older video's media keys.",409,"metadata_unavailable");
+    return { url: `/api/chats/${jid}/messages/${eventId}/download`, filename: "earlier-video.mp4" };
+  } };
+  try {
+    const tools = createAgentTools(store,e => events.push(e),["a"],media);
+    const call = async (name: keyof typeof tools, input: unknown): Promise<any> => await tools[name].execute!(input as never,{ toolCallId: "test", messages: [], context: {} });
+    const result = await call("searchMessages",{ mediaType: "video" });
+    expect(result.data.messages.map((m: any) => m.event_id)).toEqual(["m1"]);
+    expect((await call("downloadAttachment",{ jid: "g", eventId: "g" })).success).toBe(false);
+    expect((await call("downloadAttachment",{ jid: "a", eventId: "missing" })).success).toBe(false);
+    expect(calls).toBe(0);
+    expect((await call("downloadAttachment",{ jid: "a", eventId: "m1" })).data.filename).toBe("earlier-video.mp4");
+    expect(events).toContainEqual({ type: "attachment", jid: "a", eventId: "m1", filename: "earlier-video.mp4" });
+    unavailable = true; events.length = 0;
+    expect(await call("downloadAttachment",{ jid: "a", eventId: "m1" })).toMatchObject({ success: false, code: "metadata_unavailable", error: expect.stringContaining("media keys") });
+    expect(events.some(e => e.type === "attachment")).toBe(false);
+    const offline = createAgentTools(store,() => {},["a"]);
+    expect(await offline.downloadAttachment.execute!({ jid: "a", eventId: "m1" },{ toolCallId: "test", messages: [], context: {} })).toMatchObject({ success: false });
+  } finally { store.close(); rmSync(f.dir,{ recursive: true, force: true }); }
 });
 
 test("email tool sends UTF-8 MIME through Himalaya and reports validation, configuration and CLI failures", async () => {
@@ -246,7 +276,7 @@ test("session HTTP CRUD validates atomically and persists across server restarts
   const port = reserve.port!; reserve.stop(true);
   const base = `http://127.0.0.1:${port}/api/sessions`;
   const start = () => Bun.spawn([process.execPath, join(import.meta.dir, "server.ts")], {
-    env: { ...process.env, PATH: "", PORT: String(port), WACRAWL_DB: f.archive, CRM_DB: f.crm }, stdout: "ignore", stderr: "ignore",
+    env: { ...process.env, PATH: "", PORT: String(port), WACRAWL_DB: f.archive, CRM_DB: f.crm, WHATSAPP_DATA_DIR: join(f.dir, "whatsapp") }, stdout: "ignore", stderr: "ignore",
   });
   let child = start();
   const ready = async () => {
@@ -326,7 +356,7 @@ test("HTTP agent streams NDJSON through normalized chat completions with a local
   const reserve = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
   const port = reserve.port!; reserve.stop(true);
   const child = Bun.spawn([process.execPath, join(import.meta.dir, "server.ts")], {
-    env: { ...process.env, TZ: "Asia/Riyadh", PORT: String(port), WACRAWL_DB: f.archive, CRM_DB: f.crm,
+    env: { ...process.env, TZ: "Asia/Riyadh", PORT: String(port), WACRAWL_DB: f.archive, CRM_DB: f.crm, WHATSAPP_DATA_DIR: join(f.dir, "whatsapp"),
       OPENAI_API_KEY: "fixture-key", OPENAI_MODEL: "fake", OPENAI_BASE_URL: `http://127.0.0.1:${provider.port}/v1/chat/completions` },
     stdout: "ignore", stderr: "ignore",
   });
@@ -388,4 +418,78 @@ test("HTTP agent streams NDJSON through normalized chat completions with a local
     expect(dashboard).toContain('"type":"source","jid":"a"');
     expect(requests[0]!.body.messages[0].content).toContain("Search scope: dashboard");
   } finally { child.kill(); await child.exited; provider.stop(true); rmSync(f.dir, { recursive: true, force: true }); }
+});
+
+test("agent streams attachment tool results end-to-end and persists validated downloads offline", async () => {
+  const { createOpenAI } = await import("@ai-sdk/openai");
+  const f = fixture();
+  const db = new Database(f.archive);
+  db.exec("UPDATE messages SET text=NULL,media_type='video' WHERE event_id='m1'");
+  db.close();
+  let store = new Store(f.archive, f.crm), unavailable = false;
+  const requests: { path: string; body: any }[] = [], prepared: string[][] = [];
+  const attachment = { jid: "a", eventId: "m1", filename: "earlier-video.mp4" };
+  const failure = "WhatsApp has not supplied this older video's media keys.";
+  const media = { prepare: async (jid: string, eventId: string) => {
+    prepared.push([jid, eventId]);
+    if (unavailable) throw new MediaError(failure, 409, "metadata_unavailable");
+    return { url: "/api/chats/a/messages/m1/download", filename: attachment.filename };
+  } };
+  const provider = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
+    requests.push({ path: new URL(req.url).pathname, body: await req.json() });
+    const step = requests.length;
+    const chunks = step <= 2 ? [
+      { delta: { tool_calls: [{ index: 0, id: `media-${step}`, type: "function", function: {
+        name: step === 1 ? "searchMessages" : "downloadAttachment",
+        arguments: JSON.stringify(step === 1 ? { mediaType: "video" } : { jid: "a", eventId: "m1" }),
+      } }] }, finish_reason: null },
+      { delta: {}, finish_reason: "tool_calls" },
+    ] : [{ delta: { content: "Media request complete." }, finish_reason: null }, { delta: {}, finish_reason: "stop" }];
+    return new Response(chunks.map(choice => `data: ${JSON.stringify({ id: "media", object: "chat.completion.chunk", created: 1, model: "fake", choices: [{ index: 0, ...choice }] })}\n\n`).join("") + "data: [DONE]\n\n", { headers: { "Content-Type": "text/event-stream" } });
+  } });
+  try {
+    const model = createOpenAI({ baseURL: `http://127.0.0.1:${provider.port}/v1`, apiKey: "fixture-key" }).chat("fake");
+    let attachments: { jid: string; eventId: string; filename: string }[] = [];
+    for (const fail of [false, true]) {
+      unavailable = fail; requests.length = 0;
+      const response = agentResponse(store, { contextJids: ["a"], messages: [{ role: "user", content: "Find and download the video." }] }, undefined, model, media);
+      expect(response.headers.get("Content-Type")).toContain("application/x-ndjson");
+      const events: AgentEvent[] = (await response.text()).trim().split("\n").map(line => JSON.parse(line));
+      expect(events.filter(e => e.type === "tool")).toEqual([{ type: "tool", name: "searchMessages" }, { type: "tool", name: "downloadAttachment" }]);
+      expect(events.filter(e => e.type === "attachment")).toEqual(fail ? [] : [{ type: "attachment", ...attachment }]);
+      expect(events).toContainEqual({ type: "text", text: "Media request complete." });
+      expect(events.at(-1)).toEqual({ type: "done" });
+      expect(requests).toHaveLength(3);
+      expect(requests.every(r => r.path === "/v1/chat/completions")).toBe(true);
+      const system = requests[0]!.body.messages[0].content;
+      expect(system).toContain("then call downloadAttachment with its jid and event_id");
+      expect(system).toContain("A successful retrieval displays a download button");
+      expect(system).toContain("If retrieval fails, explain the actual tool error");
+      const search = requests[1]!.body.messages.find((m: any) => m.role === "tool");
+      expect(JSON.parse(search.content)).toMatchObject({ success: true, data: { total: 1, messages: [{ jid: "a", event_id: "m1" }] } });
+      const download = requests[2]!.body.messages.find((m: any) => m.role === "tool" && m.tool_call_id === "media-2");
+      expect(JSON.parse(download.content)).toEqual(fail
+        ? { success: false, error: failure, code: "metadata_unavailable" }
+        : { success: true, data: { ...attachment, url: "/api/chats/a/messages/m1/download" } });
+      if (!fail) attachments = events.filter(e => e.type === "attachment").map(({ jid, eventId, filename }) => ({ jid, eventId, filename }));
+    }
+    expect(prepared).toEqual([["a", "m1"], ["a", "m1"]]);
+    const input = { title: "Video download", contextJids: ["a"], messages: [{ role: "assistant", content: "Video", attachments }] };
+    const saved = store.saveSession(input)!;
+    expect(saved.messages[0]!.attachments).toEqual([attachment]);
+    store.close(); rmSync(f.archive);
+    store = new Store(f.archive, f.crm);
+    expect(store.sessions()).toEqual([saved]);
+    expect(store.saveSession(input, saved.id)!.messages[0]!.attachments).toEqual([attachment]);
+    const before = store.sessions();
+    for (const bad of [
+      { ...attachment, filename: "" }, { ...attachment, filename: "bad\r\nname" }, { ...attachment, filename: "bad\0name" }, { ...attachment, filename: "x".repeat(151) },
+      { ...attachment, jid: " " }, { ...attachment, jid: "bad\0jid" }, { ...attachment, jid: "x".repeat(301) },
+      { ...attachment, eventId: "" }, { ...attachment, eventId: "bad\0id" }, { ...attachment, eventId: "x".repeat(501) },
+    ]) {
+      expect(() => store.saveSession({ ...input, messages: [{ role: "assistant", content: "Video", attachments: [bad] }] }, saved.id)).toThrow(InputError);
+    }
+    expect(() => store.saveSession({ ...input, messages: [{ role: "assistant", content: "Video", attachments: Array(11).fill(attachment) }] }, saved.id)).toThrow(InputError);
+    expect(store.sessions()).toEqual(before);
+  } finally { provider.stop(true); store.close(); rmSync(f.dir, { recursive: true, force: true }); }
 });

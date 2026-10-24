@@ -27,7 +27,7 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
       <div id="chat-list" class="chat-list" aria-live="polite"><div class="empty"><sl-spinner></sl-spinner><p>جارٍ فتح المحادثات…</p></div></div>
       <div class="queue-footer"><span id="queue-showing"></span><sl-button id="load-chats" size="small" variant="text" hidden>تحميل المزيد</sl-button></div>
     </section>
-    <div class="archive-controls"><button id="connection-button" class="connection"><span class="connection-dot"></span><span>الأرشيف المحلي<small id="sidebar-status">جارٍ الاتصال…</small></span><i data-icon="chevron-right"></i></button><sl-button id="sync" size="small"><i slot="prefix" data-icon="refresh-cw"></i>مزامنة واتساب</sl-button><span id="sync-time">جارٍ فحص الأرشيف…</span></div>
+    <div class="archive-controls"><button id="connection-button" class="connection"><span class="connection-dot"></span><span>الأرشيف المحلي<small id="sidebar-status">جارٍ الاتصال…</small></span><i data-icon="chevron-right"></i></button><sl-button id="sync" size="small"><i slot="prefix" data-icon="refresh-cw"></i>مزامنة واتساب</sl-button><sl-button id="linked-device" size="small">ربط واتساب لتنزيل المرفقات</sl-button><span id="sync-time">جارٍ فحص الأرشيف…</span></div>
   </aside>
   <main class="main">
     <header class="topbar"><button id="open-navigation" class="icon-button" aria-label="فتح القائمة" aria-controls="navigation" aria-expanded="false"><i data-icon="panel-left"></i></button><h1 id="page-title" dir="auto">جلسة جديدة</h1><div class="top-actions"><button id="details-button" class="icon-button" aria-label="تفاصيل المحادثة" aria-haspopup="dialog"><i data-icon="ellipsis"></i></button></div></header>
@@ -52,6 +52,17 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
 </div>
 <sl-drawer id="crm-drawer" label="تفاصيل المحادثة" placement="start"><div id="inspector" class="inspector"></div></sl-drawer>
 <sl-dialog id="archive-dialog" label="أرشيفك المحلي"><div id="archive-info"></div><sl-button slot="footer" id="close-archive" variant="primary">تم</sl-button></sl-dialog>
+<sl-dialog id="whatsapp-dialog" label="ربط واتساب لتنزيل المرفقات">
+  <p>اربط نفس حساب واتساب الموجود في الأرشيف لتنزيل الصور والفيديو والملفات والرسائل الصوتية.</p>
+  <p id="whatsapp-status" role="status" aria-live="polite"></p>
+  <img id="whatsapp-qr" alt="رمز ربط جهاز واتساب" hidden>
+  <ol><li>افتح واتساب على هاتفك.</li><li>انتقل إلى الإعدادات ← الأجهزة المرتبطة ← ربط جهاز.</li><li>امسح الرمز الظاهر هنا.</li></ol>
+  <p>يُحفظ الربط على هذا الجهاز لإعادة الاتصال عند تشغيل منفذ. قد لا تتوفر بعض المرفقات القديمة حتى بعد الربط.</p>
+  <p id="whatsapp-error" role="alert" hidden></p>
+  <sl-button slot="footer" id="whatsapp-connect" variant="primary">ربط واتساب</sl-button>
+  <sl-button slot="footer" id="whatsapp-disconnect" hidden>إلغاء الربط وحذف التنزيلات المحلية</sl-button>
+  <sl-button slot="footer" id="whatsapp-close">إغلاق</sl-button>
+</sl-dialog>
 <div id="toast" role="status" hidden></div>
 </body>
 </html>

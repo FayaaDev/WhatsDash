@@ -2,8 +2,11 @@ import { Store, InputError, ArchiveUnavailable, archivePath } from "./store";
 import { resolve, sep } from "node:path";
 import { realpath } from "node:fs/promises";
 import { agentResponse, timezone } from "./agent";
+import { LinkedDevice, MediaError } from "./linked-device";
 
 const store = new Store(archivePath, process.env.CRM_DB || "./data/crm.sqlite");
+const whatsapp = new LinkedDevice(store);
+void whatsapp.resume().catch(() => {});
 const dist = resolve(import.meta.dir, "dist");
 let syncing = false;
 let lastSync: string | null = null;
@@ -51,6 +54,17 @@ Bun.serve({
     try {
       const url = new URL(req.url), path = url.pathname;
       if (path.startsWith("/api/")) {
+        if (path === "/api/whatsapp" && req.method === "GET") return json(whatsapp.status());
+        if (path === "/api/whatsapp/connect" && req.method === "POST") return json(await whatsapp.connect());
+        if (path === "/api/whatsapp" && req.method === "DELETE") return json(await whatsapp.disconnect());
+        const media = path.match(/^\/api\/chats\/([^/]+)\/messages\/([^/]+)\/download$/);
+        if (media && (req.method === "POST" || req.method === "GET")) {
+          let jid: string, eventId: string;
+          try { jid = decodeURIComponent(media[1]!); eventId = decodeURIComponent(media[2]!); } catch { throw new InputError("Invalid message path encoding"); }
+          if (req.method === "GET") return whatsapp.download(jid,eventId);
+          server.timeout(req,0);
+          return json(await whatsapp.prepare(jid,eventId));
+        }
         if (path === "/api/status" && req.method === "GET") {
           let state;
           try { state = store.status(); }
@@ -60,7 +74,7 @@ Bun.serve({
         if (path === "/api/agent" && req.method === "POST") {
           const input = await body(req);
           server.timeout(req, 0); // Model/tool steps can be quiet longer than Bun's default idle timeout.
-          return agentResponse(store, input, req.signal);
+          return agentResponse(store, input, req.signal, undefined, whatsapp);
         }
         if (path === "/api/chats" && req.method === "GET") return json(store.chats(url.searchParams));
         if (path === "/api/sessions" && req.method === "GET") return json(store.sessions());
@@ -110,6 +124,7 @@ Bun.serve({
       if (!target.startsWith(root + sep)) return notFound();
       return new Response(req.method === "HEAD" ? null : file, { headers: { "Content-Type": file.type } });
     } catch (error) {
+      if (error instanceof MediaError) return json({ error: error.message, code: error.code },error.status);
       if (error instanceof InputError) return json({ error: error.message },400);
       if (error instanceof ArchiveUnavailable) return json({ error: error.message },503);
       return json({ error: "Unable to complete request" },500);

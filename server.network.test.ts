@@ -18,7 +18,7 @@ test("HTTP agent survives a provider quiet longer than Bun's default idle timeou
   const reserve = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
   const port = reserve.port!; reserve.stop(true);
   const child = Bun.spawn([process.execPath, "--no-env-file", join(import.meta.dir, "server.ts")], {
-    env: { PATH: "", PORT: String(port), WACRAWL_DB: join(dir, "missing-archive.sqlite"), CRM_DB: join(dir, "crm.sqlite"),
+    env: { PATH: "", PORT: String(port), WACRAWL_DB: join(dir, "missing-archive.sqlite"), CRM_DB: join(dir, "crm.sqlite"), WHATSAPP_DATA_DIR: join(dir, "whatsapp"),
       OPENAI_API_KEY: "fixture-key", OPENAI_MODEL: "fake", OPENAI_BASE_URL: `http://127.0.0.1:${provider.port}/v1/chat/completions` },
     stdout: "ignore", stderr: "pipe",
   });

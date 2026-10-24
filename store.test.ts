@@ -85,6 +85,60 @@ test("archive filtering, stable chronological pages, CRM persistence and validat
   } finally { store?.close(); rmSync(dir,{recursive:true,force:true}); }
 });
 
+test("attachment search finds uncaptioned media with scope, live filtering and stable pagination", () => {
+  const dir = mkdtempSync(join(tmpdir(),"whatsdash-media-search-"));
+  let store: Store | undefined;
+  try {
+    const archive = join(dir,"archive.sqlite"), db = new Database(archive);
+    db.exec(`CREATE TABLE chats(jid TEXT PRIMARY KEY,name TEXT,kind TEXT,removed INTEGER DEFAULT 0,hidden INTEGER DEFAULT 0,deleted_at INTEGER);
+      CREATE TABLE contacts(jid TEXT PRIMARY KEY,full_name TEXT,deleted_at INTEGER);
+      CREATE TABLE messages(rowid INTEGER PRIMARY KEY,event_id TEXT,chat_jid TEXT,sender_name TEXT,from_me INTEGER,ts INTEGER,text TEXT,message_type TEXT,media_type TEXT,media_title TEXT,deleted_at INTEGER);
+      INSERT INTO chats(jid,name,kind) VALUES ('a','Alice','dm'),('g','Team','group'),('hidden','Hidden','dm'),('removed','Removed','dm'),('dead','Deleted','dm'),('status','Status','status'),('newsletter','Newsletter','newsletter');
+      UPDATE chats SET hidden=1 WHERE jid='hidden'; UPDATE chats SET removed=1 WHERE jid='removed'; UPDATE chats SET deleted_at=1 WHERE jid='dead';`);
+    const insert = db.query("INSERT INTO messages(event_id,chat_jid,sender_name,from_me,ts,text,message_type,media_type,media_title,deleted_at) VALUES(?,?,'Alice',1,100,?,?,?,?,?)");
+    // wacrawl v0.4.3 normalizes raw types to these strings (voice notes are audio).
+    for (const type of ["image", "video", "audio", "document", "gif", "sticker"]) insert.run(type,"a",null,type,type,null,null);
+    insert.run("group-video","g","", "video","video","invoice 100%_paid",null);
+    insert.run("caption","a","invoice 100%_paid","video","video",null,null);
+    for (const type of ["text", "system", "group_event", "reaction", "location", "contact", "type_99"]) insert.run(type,"a","invoice",type,"",null,null);
+    insert.run("link","a","invoice","link","link",null,null);
+    insert.run("null-media","a","invoice","text",null,null,null);
+    for (const jid of ["hidden", "removed", "dead", "status", "newsletter", "missing"]) insert.run(jid,jid,null,"video","video",null,null);
+    insert.run("deleted-message","a",null,"video","video",null,1);
+    db.close();
+    store = new Store(archive,join(dir,"crm.sqlite"));
+    const search = (query: string, scope: string[] = []) => store!.searchMessages(new URLSearchParams(query),scope);
+    for (const type of ["image", "audio", "document", "sticker"]) {
+      expect(search(`mediaType=${type}`).messages.map(m => m.event_id)).toEqual([type]);
+    }
+    expect(search("mediaType=video").messages.map(m => m.event_id)).toEqual(["caption", "group-video", "gif", "video"]);
+    expect(search("mediaType=all").total).toBe(8);
+    expect(search("mediaType=all",["a"]).total).toBe(7);
+    expect(search("mediaType=all&jid=g",["a"])).toEqual({ messages: [], total: 0 });
+    expect(search("mediaType=video&jid=g",["a", "g"]).messages[0]).toEqual({
+      event_id: "group-video", jid: "g", name: "Team", sender_name: "Alice", from_me: true, ts: 100,
+      text: "", message_type: "video", media_type: "video", media_title: "invoice 100%_paid",
+    });
+    for (const jid of ["hidden", "removed", "dead", "status", "newsletter", "missing"]) expect(search(`mediaType=all&jid=${jid}`).total).toBe(0);
+    const ids: string[] = [];
+    for (let offset=0;offset<8;offset+=3) {
+      const page = search(`mediaType=all&limit=3&offset=${offset}`);
+      expect(page.total).toBe(8);
+      ids.push(...page.messages.map(m => m.event_id));
+    }
+    expect(ids).toEqual(["caption", "group-video", "sticker", "gif", "document", "audio", "video", "image"]);
+    expect(search("mediaType=all&offset=8")).toEqual({ messages: [], total: 8 });
+    expect(search("q=100%25_&mediaType=video").total).toBe(2);
+    expect(search("q=100%25_&mediaType=image").total).toBe(0);
+    expect(search("q=invoice").total).toBe(11);
+    expect(search("q=100%25_",["g"]).messages.map(m => m.event_id)).toEqual(["group-video"]);
+    expect(search("q=' OR 1=1 --&mediaType=all").total).toBe(0);
+    for (const query of ["", "jid=a", "q=", "q=+", "mediaType=", "mediaType=voice", "mediaType=gif", "mediaType=Video", "mediaType=3", "mediaType=all&q=", "mediaType=all&q=+", "mediaType=all&q=%00", "mediaType=all&q="+"x".repeat(201), "mediaType=all&limit=0", "mediaType=all&limit=201", "mediaType=all&offset=-1", "mediaType=all&jid=", "mediaType=all&sql=DELETE", "q=invoice&unknown=x", "mediaType=all&after=2026-01-01"]) {
+      expect(() => search(query)).toThrow(InputError);
+    }
+  } finally { store?.close(); rmSync(dir,{recursive:true,force:true}); }
+});
+
 test("missing archive stays disconnected and can appear later", () => {
   const dir = mkdtempSync(join(tmpdir(),"whatsdash-missing-"));
   const store = new Store(join(dir,"missing.sqlite"),join(dir,"crm.sqlite"));
@@ -163,7 +217,7 @@ test("HTTP server reports missing archives and rejects malformed requests", asyn
   const port = reserve.port!;
   reserve.stop(true);
   const child = Bun.spawn([process.execPath,join(import.meta.dir,"server.ts")],{
-    env:{...process.env,PORT:String(port),WACRAWL_DB:join(dir,"missing.sqlite"),CRM_DB:join(dir,"crm.sqlite")},
+    env:{...process.env,PORT:String(port),WACRAWL_DB:join(dir,"missing.sqlite"),CRM_DB:join(dir,"crm.sqlite"),WHATSAPP_DATA_DIR:join(dir,"whatsapp")},
     stdout:"ignore",stderr:"pipe",
   });
   try {

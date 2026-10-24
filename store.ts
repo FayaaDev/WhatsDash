@@ -39,10 +39,13 @@ function chatRow(row: any) { return { ...row, tags: JSON.parse(row.tags) }; }
 // ponytail: bounded JSON transcripts; use a turns table if sessions need unbounded history.
 const sessionSchema = z.strictObject({
   title: z.string().trim().min(1).max(200).refine(v => !v.includes("\0")),
-  messages: z.array(z.strictObject({ role: z.enum(["user", "assistant"]), content: z.string().max(16000).refine(v => !v.includes("\0")) })).max(200),
+  messages: z.array(z.strictObject({ role: z.enum(["user", "assistant"]), content: z.string().max(16000).refine(v => !v.includes("\0")),
+    attachments: z.array(z.strictObject({ jid: z.string().trim().min(1).max(300).refine(v => !v.includes("\0")), eventId: z.string().trim().min(1).max(500).refine(v => !v.includes("\0")), filename: z.string().min(1).max(150).refine(v => !/[\r\n\0]/.test(v)) })).max(10).optional(),
+  })).max(200),
   contextJids: z.array(z.string()).max(20),
 }).refine(v => v.messages.reduce((n, m) => n + m.content.length, 0) <= 48000, "Transcript too large");
 export type AgentSession = z.infer<typeof sessionSchema> & { id: string; updatedAt: string };
+export type MediaMessage = { event_id: string; jid: string; msg_id: string | null; sender_jid: string | null; from_me: number; ts: number; media_title: string | null; account: string | null; anchor?: { msg_id: string; from_me: number; sender_jid: string | null; ts: number } };
 function sessionRow(row: any): AgentSession { return { id: row.id, title: row.title, messages: JSON.parse(row.messages), contextJids: JSON.parse(row.context_jids), updatedAt: row.updated_at }; }
 
 export class Store {
@@ -189,6 +192,24 @@ export class Store {
     return { messages: page.reverse().map(({ rowid, from_me, ...row }) => ({ ...row, from_me: !!from_me })),
       hasMore, nextBefore: hasMore && oldest ? `${oldest.ts}:${oldest.rowid}` : null };
   }
+  mediaMessage(jid: string, eventId: string): MediaMessage | null {
+    jidValue(jid); text(eventId, 500, "message ID"); this.requireArchive();
+    const fields = new Set((this.db.query("PRAGMA archive.table_info(messages)").all() as { name: string }[]).map(row => row.name));
+    // wacrawl event_id is wa:<source_pk>; msg_id is the Desktop ZSTANZAID.
+    // Older/minimal archives may lack msg_id: never interpret event_id as a stanza ID.
+    const stanza = fields.has("msg_id") ? "s.msg_id" : "NULL";
+    const sender = fields.has("sender_jid") ? "s.sender_jid" : "NULL";
+    const row = this.db.query(`SELECT s.event_id,s.chat_jid AS jid,${stanza} AS msg_id,${sender} AS sender_jid,
+      s.from_me,s.ts,s.media_title FROM archive.messages s JOIN archive.chats c ON c.jid=s.chat_jid
+      WHERE ${live} AND s.deleted_at IS NULL AND s.chat_jid=? AND s.event_id=?`).get(jid,eventId) as Omit<MediaMessage, "account"> | null;
+    if (!row) return null;
+    const hasState = this.db.query("SELECT 1 FROM archive.sqlite_schema WHERE type='table' AND name='sync_state'").get();
+    const account = hasState ? (this.db.query("SELECT value FROM archive.sync_state WHERE key='merge_account_identity'").get() as { value: string } | null)?.value || null : null;
+    const result: MediaMessage = { ...row, account };
+    if (fields.has("msg_id")) result.anchor = this.db.query(`SELECT s.msg_id,s.from_me,${sender} AS sender_jid,s.ts FROM archive.messages s
+      WHERE s.chat_jid=? AND s.deleted_at IS NULL AND s.ts>? AND s.msg_id<>'' ORDER BY s.ts ASC,s.rowid ASC LIMIT 1`).get(jid,row.ts) as MediaMessage["anchor"] || undefined;
+    return result;
+  }
   detail(jid: string) {
     const chat = this.chat(jid);
     if (!chat) return null;
@@ -196,16 +217,34 @@ export class Store {
     return { chat, notes, ...this.messages(jid) };
   }
   searchMessages(params = new URLSearchParams(), contextJids: string[] = []) {
-    for (const key of params.keys()) if (!["q","jid","offset","limit"].includes(key)) throw new InputError("Unknown message filter");
-    const q = text(params.get("q"), 200, "search");
+    for (const key of params.keys()) if (!["q","jid","offset","limit","mediaType"].includes(key)) throw new InputError("Unknown message filter");
+    // wacrawl v0.4.3 whatsappdb/read.go stores normalized strings, not raw numeric types.
+    // GIFs are video variants; voice notes share audio. Link previews are not attachments.
+    const mediaTypes: Record<string, string[]> = {
+      image: ["image"], video: ["video", "gif"], audio: ["audio"], document: ["document"], sticker: ["sticker"],
+      all: ["image", "video", "gif", "audio", "document", "sticker"],
+    };
+    const mediaType = params.get("mediaType");
+    if (mediaType !== null && !Object.hasOwn(mediaTypes,mediaType)) throw new InputError("Invalid media type");
+    const q = params.has("q") || mediaType === null ? text(params.get("q"), 200, "search") : undefined;
     const jid = params.has("jid") ? jidValue(params.get("jid")) : undefined;
     const offset = integer(params.get("offset"), 0, 1_000_000_000);
     const limit = integer(params.get("limit"), 60, 200);
     if (!limit) throw new InputError("Invalid limit");
     this.requireArchive();
-    const pattern = `%${q.replace(/[\\%_]/g, "\\$&")}%`;
-    const where = `${live} AND s.deleted_at IS NULL AND (s.text LIKE ? ESCAPE '\\' OR s.media_title LIKE ? ESCAPE '\\')${jid ? " AND c.jid=?" : ""}${contextJids.length ? ` AND c.jid IN (${contextJids.map(() => "?").join(",")})` : ""}`;
-    const args: (string | number)[] = [pattern, pattern];
+    let where = `${live} AND s.deleted_at IS NULL`;
+    const args: (string | number)[] = [];
+    if (q !== undefined) {
+      const pattern = `%${q.replace(/[\\%_]/g, "\\$&")}%`;
+      where += " AND (s.text LIKE ? ESCAPE '\\' OR s.media_title LIKE ? ESCAPE '\\')";
+      args.push(pattern,pattern);
+    }
+    if (mediaType !== null) {
+      const types = mediaTypes[mediaType]!;
+      where += ` AND s.media_type IN (${types.map(() => "?").join(",")})`;
+      args.push(...types);
+    }
+    where += `${jid ? " AND c.jid=?" : ""}${contextJids.length ? ` AND c.jid IN (${contextJids.map(() => "?").join(",")})` : ""}`;
     if (jid) args.push(jid);
     if (contextJids.length) args.push(...contextJids);
     const from = `FROM archive.messages s JOIN archive.chats c ON c.jid=s.chat_jid

@@ -14,7 +14,8 @@
 
 - `server.ts` serves REST/static files; `store.ts` owns SQLite validation/queries; both REST and `agent.ts` mutate CRM through `Store`. The frontend is vanilla TypeScript DOM + Shoelace web components, not React/Next.js.
 - `WACRAWL_DB` defaults to `~/.wacrawl/wacrawl.db`, attached as read-only `archive`; `CRM_DB` defaults to `./data/crm.sqlite`, storing `chat_state` and `notes`. CRM tables initialize in the `Store` constructor, without a migration runner.
-- Starting the server auto-syncs every 60 seconds when `wacrawl` is on `PATH`. Ad-hoc server tests must isolate **both** database paths; the delayed network test also clears child `PATH` to disable sync.
+- Starting the server auto-syncs every 60 seconds when `wacrawl` is on `PATH`. Ad-hoc server tests must isolate `WACRAWL_DB`, `CRM_DB`, and `WHATSAPP_DATA_DIR`; the delayed network test also clears child `PATH` to disable sync.
+- `linked-device.ts` owns Baileys pairing, persisted credentials/history, and cached attachment downloads under `WHATSAPP_DATA_DIR` (default `./data/whatsapp`). Resume only existing credentials; tests must use fake sockets or disconnected isolated data. See `WHATSAPP.md` for pairing and download behavior. Archive `event_id` is `wa:<source_pk>`; use `msg_id` to match WhatsApp stanzas. POST prepares media; GET serves cached bytes only.
 - Preserve `Store.connected()`'s WAL-sidecar initialization fallback: attaching a closed WAL archive read-only can fail without it; `store.test.ts` covers this.
 - Chats use `jid`; archive kind `dm` becomes API kind `direct`. Message timestamps are Unix seconds; history uses stable `(ts,rowid)` cursors, not timestamp-only pagination.
 - WhatsApp history is read-only; replies hand off to WhatsApp. The agent's `sendEmail` tool sends plain-text email through the installed Himalaya CLI. Set `HIMALAYA_FROM` to the configured sender email; optional `HIMALAYA_ACCOUNT` selects an account, and Himalaya honors `HIMALAYA_CONFIG`. Account credentials stay in Himalaya's server-side configuration. Failed sends are not automatically retried because delivery may have occurred.
@@ -23,6 +24,7 @@
 
 - Bun loads `.env.local`: `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_MODEL`. Keep credentials server-side. `agentModel()` uses the provider's **chat-completions** client and strips a trailing `/chat/completions` from the configured base URL.
 - `/api/agent` streams `application/x-ndjson`, not SSE. Keep `AgentEvent` in `agent.ts` and the parser in `public/app.ts` aligned.
+- Agent `searchMessages` accepts `mediaType` without `q` to find uncaptioned attachments. `downloadAttachment` uses the shared linked-device downloader, enforces chat context, and emits `attachment` only after successful preparation. Saved turns can include bounded attachment references; send only role/content to the model request.
 - Preserve `server.timeout(req, 0)` on agent requests: Bun's default 10-second idle timeout caused browser “network error” while the model was thinking.
 - `scope: "conversation"` requires `selectedJid`; tools enforce that chat's retrieval and mutations. Dashboard scope treats the selected chat as context, not a search restriction. Keep scope enforcement in tools, not just the prompt.
 - Changing scope/chat context clears scoped agent history. Refresh CRM views even after interruption: a tool may have committed before the stream stopped. Do not automatically retry mutation requests.

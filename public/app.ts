@@ -8,7 +8,7 @@ import '@shoelace-style/shoelace/dist/components/spinner/spinner.js';
 import '@shoelace-style/shoelace/dist/components/dialog/dialog.js';
 import '@shoelace-style/shoelace/dist/components/drawer/drawer.js';
 import '@shoelace-style/shoelace/dist/translations/ar.js';
-import { createIcons, Inbox, CircleDot, Clock3, CircleCheck, CalendarDays, HardDrive, ChevronRight, MessagesSquare, Headset, Search, RefreshCw, ContactRound, ArrowUpRight, ArrowLeft, ArrowUp, PanelLeft, Ellipsis, PanelRight, X, Trash2, Plus, FileText, Image, Mic, Video, Users, Check, CheckCheck } from 'lucide';
+import { createIcons, Inbox, CircleDot, Clock3, CircleCheck, CalendarDays, HardDrive, ChevronRight, MessagesSquare, Headset, Search, RefreshCw, Download, ContactRound, ArrowUpRight, ArrowLeft, ArrowUp, PanelLeft, Ellipsis, PanelRight, X, Trash2, Plus, FileText, Image, Mic, Video, Users, Check, CheckCheck } from 'lucide';
 
 type Chat = { jid:string; name:string; kind:string; phone:string; last_message_at:number|null; unread_count:number; preview:string; status:string; priority:string; assignee:string; follow_up:string|null; tags:string[]; about_text?:string; business_name?:string };
 type Message = { event_id:string; ts:number; from_me:boolean; sender_name:string|null; text:string|null; media_type:string|null; message_type:string|null; media_title:string|null };
@@ -17,7 +17,7 @@ type Detail = { chat:Chat; messages:Message[]; notes:Note[]; hasMore:boolean; ne
 type Status = { connected:boolean; archivePath:string; installed:boolean; syncing:boolean; lastSync:string|null; timezone:string; error?:string; counts:Record<string,number>; messageCount:number; contactCount:number };
 const $ = <T extends HTMLElement = HTMLElement>(selector:string) => document.querySelector<T>(selector)!;
 type Control = HTMLElement & { value:string; disabled:boolean; loading:boolean; show:()=>void; hide:()=>void };
-const icons = { Inbox, CircleDot, Clock3, CircleCheck, CalendarDays, HardDrive, ChevronRight, MessagesSquare, Headset, Search, RefreshCw, ContactRound, ArrowUpRight, ArrowLeft, ArrowUp, PanelLeft, Ellipsis, PanelRight, X, Trash2, Plus, FileText, Image, Mic, Video, Users, Check, CheckCheck };
+const icons = { Inbox, CircleDot, Clock3, CircleCheck, CalendarDays, HardDrive, ChevronRight, MessagesSquare, Headset, Search, RefreshCw, Download, ContactRound, ArrowUpRight, ArrowLeft, ArrowUp, PanelLeft, Ellipsis, PanelRight, X, Trash2, Plus, FileText, Image, Mic, Video, Users, Check, CheckCheck };
 function drawIcons(){ createIcons({ icons, nameAttr:'data-icon', attrs:{'stroke-width':1.7,'aria-hidden':'true'} }); }
 const escape = (value:unknown) => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
 const icon = (name:string) => `<i data-icon="${name}"></i>`;
@@ -84,7 +84,7 @@ async function loadChats(append=false){
 function setFilter(value:string){filter=value;$<Control>('#status-filter').value=value;void loadChats();}
 function renderMessages(messages:Message[]){
   let previous='';
-  return messages.map(m=>{const day=date(m.ts,{month:'long',day:'numeric',year:'numeric'});const divider=previous!==day?`<div class="day-separator"><span>${day}</span></div>`:'';previous=day;const type=m.media_type || m.message_type || 'Attachment';const attachment=m.media_type||(!m.text&&m.message_type&&m.message_type!=='text');return `${divider}<article class="message ${m.from_me?'mine':''}"><div class="bubble">${!m.from_me&&selected?.chat.kind==='group'?`<div class="sender" dir="auto">${escape(m.sender_name || 'Group member')}</div>`:''}${attachment?`<div class="attachment">${icon(/image/i.test(type)?'image':/audio|voice/i.test(type)?'mic':/video/i.test(type)?'video':'file-text')}<div>${escape(m.media_title || title(type))}<br><small>Media metadata · open in WhatsApp</small></div></div>`:''}${m.text?`<div class="message-text" dir="auto">${escape(m.text)}</div>`:!attachment?'<div class="message-text">Service message</div>':''}<div class="message-time">${clock(m.ts)}${m.from_me?icon('check'):''}</div></div></article>`;}).join('');
+  return messages.map(m=>{const day=date(m.ts,{month:'long',day:'numeric',year:'numeric'});const divider=previous!==day?`<div class="day-separator"><span>${day}</span></div>`:'';previous=day;const type=m.media_type || m.message_type || 'Attachment';const attachment=m.media_type||(!m.text&&m.message_type&&m.message_type!=='text');return `${divider}<article class="message ${m.from_me?'mine':''}"><div class="bubble">${!m.from_me&&selected?.chat.kind==='group'?`<div class="sender" dir="auto">${escape(m.sender_name || 'Group member')}</div>`:''}${attachment?`<div class="attachment">${icon(/image/i.test(type)?'image':/audio|voice/i.test(type)?'mic':/video/i.test(type)?'video':'file-text')}<div><span dir="auto">${escape(m.media_title || title(type))}</span><br><sl-button size="small" class="download-media" data-event-id="${escape(m.event_id)}" data-chat-jid="${escape(selected!.chat.jid)}" aria-label="تنزيل المرفق"><i slot="prefix" data-icon="download"></i><span>تنزيل المرفق</span></sl-button><small class="download-status" role="status" aria-live="polite"></small></div></div>`:''}${m.text?`<div class="message-text" dir="auto">${escape(m.text)}</div>`:!attachment?'<div class="message-text">Service message</div>':''}<div class="message-time">${clock(m.ts)}${m.from_me?icon('check'):''}</div></div></article>`;}).join('');
 }
 async function openChat(jid:string){
   if(busyNavigation())return;
@@ -160,14 +160,71 @@ $('#search').addEventListener('sl-clear',()=>{clearTimeout(searchTimer);query=''
 $('#load-chats').onclick=()=>void loadChats(true);$('#sync').onclick=sync;
 $('#connection-button').onclick=()=>{if(!state)return;$('#archive-info').innerHTML=`<p>Your WhatsApp history is imported by <strong>wacrawl</strong>. Notes, labels, and support statuses are stored separately in WhatsDash.</p><dl><dt>Connection</dt><dd>${state.connected?'Connected':'Not connected'}</dd><dt>Messages</dt><dd>${state.messageCount.toLocaleString()}</dd><dt>Contacts</dt><dd>${state.contactCount.toLocaleString()}</dd><dt>Last import</dt><dd>${state.lastSync?date(state.lastSync,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}):'Not imported yet'}</dd></dl><p><strong>Archive location</strong><br><code>${escape(state.archivePath)}</code></p><p>Use “Sync WhatsApp” after new conversations. Unread counts reflect the last import; reading here does not mark messages read in WhatsApp.</p>`;$<Control>('#archive-dialog').show();};
 $('#close-archive').onclick=()=>$<Control>('#archive-dialog').hide();
-type AgentTurn = { role:'user'|'assistant'; content:string };
+type LinkedStatus = { state:'disconnected'|'connecting'|'pairing'|'connected'|'reconnecting'|'error'; qr:string|null; error?:string };
+const linkedLabels:Record<LinkedStatus['state'],string>={disconnected:'واتساب غير مرتبط',connecting:'جارٍ الاتصال بواتساب…',pairing:'امسح الرمز باستخدام هاتفك لربط واتساب',connected:'واتساب مرتبط وجاهز لتنزيل المرفقات',reconnecting:'جارٍ إعادة الاتصال بواتساب…',error:'تعذر الاتصال بواتساب. حاول الربط مرة أخرى.'};
+const downloadErrors:Record<string,string>={not_connected:'اربط واتساب أولاً، ثم أعد محاولة التنزيل.',account_mismatch:'الحساب المرتبط لا يطابق الأرشيف. ألغِ الربط واربط حساب الأرشيف نفسه.',metadata_unavailable:'لم تصل بيانات هذا المرفق إلى الجهاز المرتبط. افتح المحادثة على هاتفك ثم حاول مرة أخرى؛ قد لا تتوفر المرفقات القديمة.',message_not_found:'هذه الرسالة غير موجودة أو لم تعد متاحة.',download_failed:'تعذر استرجاع المرفق، ولم نتمكن من التحقق من توفره. تحقق من الاتصال وافتح المرفق على هاتفك، ثم حاول مرة أخرى.',file_too_large:'حجم المرفق يتجاوز الحد المتاح للتنزيل (100 ميغابايت).',download_timeout:'انتهت مهلة التنزيل أو انقطع الاتصال. حاول مرة أخرى.'};
+let linkedPoll:ReturnType<typeof setTimeout>|undefined, linkedVersion=0, linkedBusy=false;
+function renderLinked(status:LinkedStatus){
+  $('#whatsapp-status').textContent=linkedLabels[status.state];
+  const qr=$<HTMLImageElement>('#whatsapp-qr');qr.hidden=!status.qr;if(status.qr)qr.src=status.qr;else qr.removeAttribute('src');
+  $('#whatsapp-connect').hidden=!['disconnected','error'].includes(status.state);
+  $('#whatsapp-disconnect').hidden=status.state==='disconnected';
+  $('#whatsapp-error').hidden=!status.error;$('#whatsapp-error').textContent=status.error?linkedLabels.error:'';
+  $('#linked-device').textContent=status.state==='connected'?'واتساب مرتبط · إدارة الاتصال':'ربط واتساب لتنزيل المرفقات';
+}
+async function pollLinked(version:number){
+  try{const status=await api<LinkedStatus>('/whatsapp');if(version!==linkedVersion)return;renderLinked(status);}
+  catch{if(version===linkedVersion){$('#whatsapp-error').hidden=false;$('#whatsapp-error').textContent='تعذر فحص الاتصال. تأكد من تشغيل الخادم.';}}
+  if(version===linkedVersion)linkedPoll=setTimeout(()=>void pollLinked(version),2000);
+}
+function showLinked(){
+  clearTimeout(linkedPoll);const version=++linkedVersion;
+  $('#whatsapp-status').textContent='جارٍ فحص الاتصال…';$('#whatsapp-error').hidden=true;
+  const qr=$<HTMLImageElement>('#whatsapp-qr');qr.hidden=true;qr.removeAttribute('src');
+  $('#whatsapp-connect').hidden=true;$('#whatsapp-disconnect').hidden=true;
+  $<Control>('#whatsapp-dialog').show();void pollLinked(version);
+}
+async function changeLinked(method:'POST'|'DELETE'){
+  if(linkedBusy)return;linkedBusy=true;
+  const button=$<Control>(method==='POST'?'#whatsapp-connect':'#whatsapp-disconnect');button.loading=true;
+  $<Control>('#whatsapp-connect').disabled=true;$<Control>('#whatsapp-disconnect').disabled=true;
+  clearTimeout(linkedPoll);const version=++linkedVersion;
+  try{const status=await api<LinkedStatus>(method==='POST'?'/whatsapp/connect':'/whatsapp',{method});if(version===linkedVersion)renderLinked(status);}
+  catch{if(version===linkedVersion){$('#whatsapp-error').hidden=false;$('#whatsapp-error').textContent='تعذر تحديث الاتصال. حاول مرة أخرى.';}}
+  finally{linkedBusy=false;button.loading=false;$<Control>('#whatsapp-connect').disabled=false;$<Control>('#whatsapp-disconnect').disabled=false;if(version===linkedVersion)linkedPoll=setTimeout(()=>void pollLinked(version),2000);}
+}
+$('#linked-device').onclick=showLinked;
+$('#whatsapp-connect').onclick=()=>void changeLinked('POST');
+$('#whatsapp-disconnect').onclick=()=>void changeLinked('DELETE');
+$('#whatsapp-close').onclick=()=>$<Control>('#whatsapp-dialog').hide();
+$('#whatsapp-dialog').addEventListener('sl-after-hide',event=>{if(event.target===$('#whatsapp-dialog')){++linkedVersion;clearTimeout(linkedPoll);$<HTMLImageElement>('#whatsapp-qr').removeAttribute('src');}});
+for(const selector of ['#conversation','#agent-messages'])$(selector).addEventListener('click',event=>{
+  const button=(event.target as Element).closest<Control>('.download-media');
+  if(button)void downloadAttachment(button);
+});
+async function downloadAttachment(button:Control){
+  if(button.loading)return;
+  const status=button.parentElement!.querySelector<HTMLElement>('.download-status')!;
+  button.loading=true;button.disabled=true;status.textContent='جارٍ استرجاع المرفق من واتساب…';
+  try{
+    const path=`${endpoint(button.dataset.chatJid!)}/messages/${encodeURIComponent(button.dataset.eventId!)}/download`;
+    const response=await fetch(`/api${path}`,{method:'POST'});
+    const data=await response.json() as {url:string;filename:string;code?:string};
+    if(!response.ok){if(data.code==='not_connected')showLinked();throw new Error(downloadErrors[data.code||'']||'تعذر تنزيل المرفق. حاول مرة أخرى.');}
+    const link=document.createElement('a');link.href=data.url;link.download=data.filename;document.body.append(link);link.click();link.remove();
+    status.textContent='تم تجهيز المرفق وبدء التنزيل.';
+  }catch(e){status.textContent=e instanceof Error&&Object.values(downloadErrors).includes(e.message)?e.message:'تعذر تنزيل المرفق. حاول مرة أخرى.';}
+  finally{button.loading=false;button.disabled=false;}
+}
+type AgentAttachment = { jid:string; eventId:string; filename:string };
+type AgentTurn = { role:'user'|'assistant'; content:string; attachments?:AgentAttachment[] };
 type AgentSession = { id:string; title:string; messages:AgentTurn[]; contextJids:string[]; updatedAt:string };
 const agentHistory:AgentTurn[]=[];
 const contextNames=new Map<string,string>();
 let sessions:AgentSession[]=[],activeSession:AgentSession|null=null,contextJids:string[]=[],view:'chat'|'agent'='agent';
 let agentAbort:AbortController|null=null;
 let savePending=false,unsaved=false,inspectorVersion=0;
-const toolLabels:Record<string,string>={getDashboardSummary:'قراءة ملخص المكتب',searchConversations:'البحث في المحادثات',getConversation:'قراءة المحادثة',searchMessages:'البحث في الرسائل',updateConversation:'تحديث تفاصيل المحادثة',addNote:'إضافة ملاحظة',updateNote:'تعديل ملاحظة'};
+const toolLabels:Record<string,string>={getDashboardSummary:'قراءة ملخص المكتب',searchConversations:'البحث في المحادثات',getConversation:'قراءة المحادثة',searchMessages:'البحث في الرسائل والمرفقات',downloadAttachment:'استرجاع المرفق من واتساب',updateConversation:'تحديث تفاصيل المحادثة',addNote:'إضافة ملاحظة',updateNote:'تعديل ملاحظة'};
 function busyNavigation(){if(agentAbort||savePending){toast('أوقف الاستجابة قبل تغيير المحادثة.');return true;}if(unsaved){toast('احفظ الجلسة أولاً باستخدام إعادة حفظ الجلسة.');return true;}return false;}
 function closeNavigation(){$('#navigation').classList.remove('navigation-open');$('#open-navigation').setAttribute('aria-expanded','false');}
 $('#open-navigation').onclick=()=>{$('#navigation').classList.add('navigation-open');$('#open-navigation').setAttribute('aria-expanded','true');};
@@ -179,16 +236,21 @@ function setView(){
   $('#page-title').textContent=view==='chat'?(selected?.chat.name||contextNames.get(contextJids[0]!)||'محادثة واتساب'):(activeSession?.title||'جلسة جديدة');
   renderSessions();
 }
-function agentTurn(role:AgentTurn['role'],text:string){
+function appendAgentAttachment(article:HTMLElement,attachment:AgentAttachment){
+  const wrapper=document.createElement('div');wrapper.className='agent-attachment';
+  wrapper.innerHTML=`<sl-button class="download-media" size="small" data-event-id="${escape(attachment.eventId)}" data-chat-jid="${escape(attachment.jid)}" aria-label="تنزيل المرفق"><i slot="prefix" data-icon="download"></i><span dir="auto">${escape(attachment.filename)}</span></sl-button><small class="download-status" role="status" aria-live="polite"></small>`;
+  article.append(wrapper);drawIcons();
+}
+function agentTurn(role:AgentTurn['role'],text:string,attachments:AgentAttachment[]=[]){
   const article=document.createElement('article');article.className=`agent-turn ${role}`;
   const label=document.createElement('strong');label.textContent=role==='user'?'أنت':'منفذ';
   const paragraph=document.createElement('p');paragraph.dir='auto';paragraph.textContent=text;
-  article.append(label,paragraph);$('#agent-messages').append(article);return article;
+  article.append(label,paragraph);$('#agent-messages').append(article);for(const attachment of attachments)appendAgentAttachment(article,attachment);return article;
 }
 function renderAgentMessages(){
   $('#agent-messages').replaceChildren();
   if(!agentHistory.length)$('#agent-messages').innerHTML='<div class="agent-welcome"><img src="/assets/manfath-logo.png" alt="منفذ"><h2>كيف أساعدك في محادثاتك؟</h2><p>ابحث في سجل واتساب، لخّص طلبات العملاء، أو رتّب المتابعات.<br>اختر محادثة من القائمة، أو أضف أكثر من شخص باستخدام @.</p></div>';
-  else for(const turn of agentHistory)agentTurn(turn.role,turn.content);
+  else for(const turn of agentHistory)agentTurn(turn.role,turn.content,turn.attachments);
 }
 function renderSessions(){
   $('#session-list').innerHTML=sessions.length?sessions.map(session=>`<div class="session-row ${view==='agent'&&activeSession?.id===session.id?'active':''}"><button data-session="${escape(session.id)}" aria-current="${activeSession?.id===session.id?'true':'false'}" dir="auto">${escape(session.title)}</button><button class="icon-button" data-delete-session="${escape(session.id)}" aria-label="حذف الجلسة ${escape(session.title)}">${icon('trash-2')}</button></div>`).join(''):'<p class="sidebar-empty">ستظهر جلساتك المحفوظة هنا.</p>';
@@ -280,11 +342,11 @@ $('#agent-form').onsubmit=async event=>{
   agentHistory.push({role:'user',content});agentTurn('user',content);input.value='';
   const answer=agentTurn('assistant',''),paragraph=answer.querySelector('p')!,sources=document.createElement('div');
   sources.className='agent-sources';answer.append(sources);
-  const seen=new Set<string>();let reply='',completed=false,persisted=false;
+   const seen=new Set<string>(),attachments:AgentAttachment[]=[];let reply='',completed=false,persisted=false;
   try{
     await saveSession();persisted=true;
     // Bound prompt history; the transcript remains visible until a new chat is started.
-    const history=agentHistory.slice(-12);
+    const history=agentHistory.slice(-12).map(({role,content})=>({role,content}));
     while(history.length>1&&history.reduce((n,m)=>n+m.content.length,0)>44000)history.shift();
     const response=await fetch('/api/agent',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({messages:history,scope:'dashboard',contextJids}),signal:agentAbort.signal});
     if(!response.ok){const data=await response.json();throw new Error(data.error||'تعذر الاتصال بالمساعد.');}
@@ -294,6 +356,9 @@ $('#agent-form').onsubmit=async event=>{
       const data=JSON.parse(line);
       if(data.type==='text'){if(reply.length+data.text.length>15000){agentAbort?.abort();throw new Error('وصلت الاستجابة إلى حد الطول. اطلب المتابعة في رسالة جديدة.');}const thread=$('#agent-thread'),atBottom=thread.scrollHeight-thread.scrollTop-thread.clientHeight<80;reply+=data.text;paragraph.textContent=reply;if(atBottom)thread.scrollTop=thread.scrollHeight;}
       if(data.type==='tool')$('#agent-progress').textContent=`${toolLabels[data.name]||'تنفيذ الطلب'}…`;
+      if(data.type==='attachment'&&attachments.length<10&&!attachments.some(a=>a.jid===data.jid&&a.eventId===data.eventId)){
+        const attachment={jid:data.jid,eventId:data.eventId,filename:data.filename};attachments.push(attachment);appendAgentAttachment(answer,attachment);
+      }
       if(data.type==='source'&&!seen.has(data.jid)){
         seen.add(data.jid);const link=document.createElement('sl-button');link.setAttribute('size','small');link.setAttribute('variant','text');link.textContent=data.name;
         link.addEventListener('click',()=>{void openChat(data.jid);});sources.append(link);
@@ -305,14 +370,14 @@ $('#agent-form').onsubmit=async event=>{
     try{while(true){const {value,done}=await reader.read();if(done)break;buffer+=decoder.decode(value,{stream:true});let newline;while((newline=buffer.indexOf('\n'))>=0){consume(buffer.slice(0,newline));buffer=buffer.slice(newline+1);}}buffer+=decoder.decode();consume(buffer);}
     finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
     if(!completed)throw new Error('انقطع الاتصال. قد تكون بعض التغييرات نُفّذت؛ راجع المحادثة قبل إعادة الطلب.');
-    if(!reply)paragraph.textContent='انتهت الاستجابة دون ملخص نصي. راجع تفاصيل المحادثة للتحقق من التغييرات.';
+    if(!reply)paragraph.textContent=attachments.length?'تم تجهيز المرفقات أدناه.':'انتهت الاستجابة دون ملخص نصي. راجع تفاصيل المحادثة للتحقق من التغييرات.';
     $('#agent-progress').textContent='تم';
   }catch(e){
     $('#agent-error').textContent=e instanceof DOMException&&e.name==='AbortError'?'تم إيقاف الاستجابة. قد تكون التغييرات السابقة نُفّذت؛ راجع المحادثة قبل إعادة الطلب.':e instanceof TypeError?'انقطع الاتصال بالمساعد. حاول مجدداً بعد التحقق من الاتصال. إذا طلبت تعديلاً، راجع المحادثة قبل إعادة الطلب.':e instanceof Error?e.message:'تعذر تنفيذ الطلب.';
     $('#agent-error').hidden=false;$('#agent-progress').textContent='';
     if(!reply)paragraph.textContent='لم تكتمل الاستجابة.';
   }finally{
-    if(persisted){const result=reply||paragraph.textContent||'لم تكتمل الاستجابة.';agentHistory.push({role:'assistant',content:completed?result:`${result}\n\n[استجابة غير مكتملة؛ راجع التغييرات قبل إعادة الطلب.]`});try{await saveSession();}catch(e){report(e);$('#agent-error').textContent='تعذر حفظ الجلسة. استخدم إعادة حفظ الجلسة قبل المتابعة.';$('#agent-error').hidden=false;}}
+    if(persisted){const result=reply||paragraph.textContent||'لم تكتمل الاستجابة.';agentHistory.push({role:'assistant',content:completed?result:`${result}\n\n[استجابة غير مكتملة؛ راجع التغييرات قبل إعادة الطلب.]`,...(attachments.length?{attachments}:{})});try{await saveSession();}catch(e){report(e);$('#agent-error').textContent='تعذر حفظ الجلسة. استخدم إعادة حفظ الجلسة قبل المتابعة.';$('#agent-error').hidden=false;}}
     else answer.remove();
     agentAbort=null;$<Control>('#agent-send').loading=false;input.disabled=false;$<Control>('#mention-button').disabled=false;$('#agent-stop').hidden=true;
     // Refresh even after a dropped stream: a tool may already have saved a change.

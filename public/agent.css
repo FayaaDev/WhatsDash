@@ -101,3 +101,12 @@
   .composer-help { font-size:10px; }
 }
 @media(prefers-reduced-motion:reduce) { *,*::before,*::after { scroll-behavior:auto!important; transition:none!important; animation:none!important; } }
+#whatsapp-dialog { --width:480px; }
+#whatsapp-dialog p,#whatsapp-dialog li { line-height:1.85; }
+#whatsapp-dialog::part(footer) { display:flex; flex-wrap:wrap; gap:8px; }
+#whatsapp-qr { display:block; width:264px; max-width:100%; height:auto; margin:16px auto; }
+#whatsapp-error { color:#8b2929; }
+.download-media { margin-block:8px 4px; }
+.download-status { display:block; max-width:320px; white-space:normal; overflow-wrap:anywhere; }
+.agent-attachment sl-button { max-width:100%; }
+.agent-attachment sl-button::part(label) { white-space:normal; overflow-wrap:anywhere; }
