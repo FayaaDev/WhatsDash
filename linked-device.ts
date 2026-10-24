@@ -260,8 +260,23 @@ export class LinkedDevice {
         } while (Date.now() < until);
       }
       if (!message) throw new MediaError("Download metadata is unavailable. WhatsApp has not supplied this older message's media keys.",409,"metadata_unavailable");
+      let stream: AsyncIterable<Uint8Array>;
+      try { stream = await this.deps.download(message,socket,controller.signal); }
+      catch (error) {
+        const failure = error as { status?: number; output?: { statusCode?: number } } | null;
+        if ((failure?.status ?? failure?.output?.statusCode) !== 403) throw error;
+        if (controller.signal.aborted || generation !== this.generation) throw new MediaError("Download interrupted.",409);
+        try {
+          // Stored protobuf JSON encodes media keys as base64; renewal needs bytes.
+          message = await socket.updateMediaMessage(proto.WebMessageInfo.fromObject(message) as WAMessage);
+        } catch {
+          throw new MediaError("WhatsApp could not refresh this attachment's download metadata. Check the linked-device connection and try again.",502,"metadata_refresh_failed");
+        }
+        if (controller.signal.aborted || generation !== this.generation) throw new MediaError("Download interrupted.",409);
+        this.ingest([message]);
+        stream = await this.deps.download(message,socket,controller.signal);
+      }
       const details = mediaDetails(message);
-      const stream = await this.deps.download(message,socket,controller.signal);
       if (controller.signal.aborted || generation !== this.generation) throw new MediaError("Download interrupted.",409);
       const writer = Bun.file(partial).writer();
       try {

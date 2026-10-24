@@ -173,6 +173,59 @@ export class Store {
     const row = this.db.query(`SELECT ${columns},p.about_text,p.business_name ${joins} WHERE ${live} AND c.jid=?`).get(jid);
     return row ? chatRow(row) : null;
   }
+  searchContacts(params = new URLSearchParams(), contextJids: string[] = []) {
+    for (const key of params.keys()) if (!["q","offset","limit"].includes(key)) throw new InputError("Unknown contact filter");
+    const q = params.has("q") ? text(params.get("q"), 200, "search") : undefined;
+    const offset = integer(params.get("offset"), 0, 1_000_000_000), limit = integer(params.get("limit"), 60, 200);
+    if (!limit) throw new InputError("Invalid limit");
+    this.requireArchive();
+    const where = ["p.deleted_at IS NULL"], args: (string | number)[] = [];
+    if (contextJids.length) {
+      const hasMembers = this.db.query("SELECT 1 FROM archive.sqlite_schema WHERE type='table' AND name='group_participants'").get();
+      if (!hasMembers && contextJids.some(jid => this.chat(jid)?.kind === "group")) throw new InputError("Group member data is unavailable in this archive. Sync an archive with group participants.");
+      where.push(`EXISTS (SELECT 1 FROM archive.chats c WHERE ${live}
+        AND c.jid IN (${contextJids.map(() => "?").join(",")}) AND
+        ((c.kind='dm' AND (c.jid=p.jid OR c.jid=p.lid))${hasMembers ? ` OR (c.kind='group' AND EXISTS
+          (SELECT 1 FROM archive.group_participants g WHERE g.group_jid=c.jid AND g.deleted_at IS NULL
+          AND g.is_active=1 AND (g.user_jid=p.jid OR g.user_jid=p.lid)))` : ""}))`);
+      args.push(...contextJids);
+    }
+    if (q !== undefined) {
+      const fields = ["full_name","first_name","last_name","phone","business_name","username"];
+      where.push(`(${fields.map(field => `p.${field} LIKE ? ESCAPE '\\'`).join(" OR ")})`);
+      args.push(...fields.map(() => `%${q.replace(/[\\%_]/g, "\\$&")}%`));
+    }
+    const from = `FROM archive.contacts p WHERE ${where.join(" AND ")}`;
+    const total = (this.db.query(`SELECT count(*) AS n ${from}`).get(...args) as { n: number }).n;
+    const contacts = this.db.query(`SELECT p.jid,p.full_name,p.first_name,p.last_name,p.phone,p.business_name,p.username,p.lid,p.about_text
+      ${from} ORDER BY COALESCE(NULLIF(p.full_name,''),p.jid),p.jid LIMIT ? OFFSET ?`).all(...args,limit,offset);
+    return { contacts, total };
+  }
+  groupMembers(jid: string, params = new URLSearchParams()) {
+    for (const key of params.keys()) if (!["q","activeOnly","offset","limit"].includes(key)) throw new InputError("Unknown member filter");
+    const q = params.has("q") ? text(params.get("q"), 200, "search") : undefined;
+    const activeOnly = params.get("activeOnly") ?? "true";
+    if (!["true","false"].includes(activeOnly)) throw new InputError("Invalid active member filter");
+    const offset = integer(params.get("offset"), 0, 1_000_000_000), limit = integer(params.get("limit"), 60, 200);
+    if (!limit) throw new InputError("Invalid limit");
+    const chat = this.chat(jid);
+    if (!chat || chat.kind !== "group") throw new InputError("Group conversation not found");
+    if (!this.db.query("SELECT 1 FROM archive.sqlite_schema WHERE type='table' AND name='group_participants'").get()) throw new InputError("Group member data is unavailable in this archive. Sync an archive with group participants.");
+    const name = "COALESCE(NULLIF(p.full_name,''),NULLIF(g.contact_name,''),NULLIF(g.first_name,''),g.user_jid)";
+    const args: (string | number)[] = [jid];
+    let from = `FROM archive.group_participants g LEFT JOIN archive.contacts p
+      ON (p.jid=g.user_jid OR p.lid=g.user_jid) AND p.deleted_at IS NULL
+      WHERE g.group_jid=? AND g.deleted_at IS NULL${activeOnly === "true" ? " AND g.is_active=1" : ""}`;
+    if (q !== undefined) {
+      from += ` AND (${name} LIKE ? ESCAPE '\\' OR p.phone LIKE ? ESCAPE '\\')`;
+      const pattern = `%${q.replace(/[\\%_]/g, "\\$&")}%`; args.push(pattern,pattern);
+    }
+    const total = (this.db.query(`SELECT count(*) AS n ${from}`).get(...args) as { n: number }).n;
+    const members = this.db.query(`SELECT g.user_jid,${name} AS name,p.phone,g.is_admin,g.is_active
+      ${from} ORDER BY name,g.user_jid LIMIT ? OFFSET ?`).all(...args,limit,offset)
+      .map((row: any) => ({ ...row, is_admin: !!row.is_admin, is_active: !!row.is_active }));
+    return { members, total };
+  }
   messages(jid: string, before?: string | null) {
     jidValue(jid);
     let cursor: number[] | undefined;

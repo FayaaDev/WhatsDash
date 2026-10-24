@@ -153,6 +153,84 @@ test("updates replace raw media metadata, failures hide private errors, and down
   } finally { timeout.close(); }
 });
 
+test("media renewal normalizes stored proto keys, persists refreshed metadata and caches the retry", async () => {
+  const paths: (string | null | undefined)[] = [];
+  const refreshed = proto.WebMessageInfo.fromObject(message) as WAMessage;
+  refreshed.message!.documentMessage!.directPath = "/refreshed-media";
+  let renewals = 0;
+  const f = fixture({ download: async m => {
+    paths.push(m.message?.documentMessage?.directPath);
+    if (paths.length === 1) throw Object.assign(new Error("private media URL"),{ output: { statusCode: 403 } });
+    return (async function* () { yield Buffer.from("renewed PDF"); })();
+  } });
+  f.socket.updateMediaMessage = async m => {
+    renewals++;
+    expect(m.message?.documentMessage?.mediaKey).toBeInstanceOf(Uint8Array);
+    expect(Buffer.from(m.message!.documentMessage!.mediaKey!)).toEqual(Buffer.from("secret-key"));
+    return refreshed;
+  };
+  try {
+    await f.open(); await f.ingest(proto.WebMessageInfo.fromObject(message) as WAMessage);
+    expect(typeof (await f.config.getMessage!(message.key))?.documentMessage?.mediaKey).toBe("string");
+    const prepared = await f.device.prepare(jid,"wa:42");
+    expect(await f.device.prepare(jid,"wa:42")).toEqual(prepared);
+    expect(await f.device.download(jid,"wa:42").text()).toBe("renewed PDF");
+    expect(paths).toEqual(["/encrypted-media","/refreshed-media"]); expect(renewals).toBe(1);
+    f.restart(); await f.open();
+    expect((await f.config.getMessage!(message.key))?.documentMessage?.directPath).toBe("/refreshed-media");
+    expect(await f.device.prepare(jid,"wa:42")).toEqual(prepared); expect(paths).toHaveLength(2);
+  } finally { f.close(); }
+});
+
+test("media renewal is bounded to one 403 retry and sanitizes renewal rejection", async () => {
+  for (const scenario of ["second 403","non403","renewal rejected"]) {
+    let downloads = 0, renewals = 0;
+    const f = fixture({ download: async () => {
+      downloads++;
+      throw Object.assign(new Error("private URL and media key"),{ status: scenario === "non403" ? 500 : 403 });
+    } });
+    f.socket.updateMediaMessage = async m => {
+      renewals++;
+      if (scenario === "renewal rejected") throw new Error("private renewal URL and media key");
+      return m;
+    };
+    try {
+      await f.open(); await f.ingest();
+      const error = await f.device.prepare(jid,"wa:42").catch(error => error);
+      expect(error).toBeInstanceOf(MediaError);
+      expect(error).toMatchObject({ code: scenario === "renewal rejected" ? "metadata_refresh_failed" : "download_failed", status: 502 });
+      expect(String(error)).not.toContain("private"); expect(String(error)).not.toContain("media key");
+      expect(downloads).toBe(scenario === "second 403" ? 2 : 1);
+      expect(renewals).toBe(scenario === "non403" ? 0 : 1);
+      expect(readdirSync(join(f.dir,"media"))).toEqual([]);
+    } finally { f.close(); }
+  }
+});
+
+test("media renewal timeout stays download_timeout and late renewal cannot persist after close", async () => {
+  let finish!: (m: WAMessage) => void;
+  let downloads = 0, renewals = 0;
+  const f = fixture({ timeout: 20, download: async () => {
+    downloads++;
+    throw Object.assign(new Error("private media URL"),{ status: 403 });
+  } });
+  f.socket.updateMediaMessage = () => { renewals++; return new Promise(resolve => { finish = resolve; }); };
+  try {
+    await f.open(); await f.ingest(proto.WebMessageInfo.fromObject(message) as WAMessage);
+    await expect(f.device.prepare(jid,"wa:42")).rejects.toMatchObject({ code: "download_timeout", status: 504 });
+    expect(renewals).toBe(1);
+    f.restart();
+    const refreshed = proto.WebMessageInfo.fromObject(message) as WAMessage;
+    refreshed.message!.documentMessage!.directPath = "/late-media";
+    finish(refreshed); await tick(); await f.open();
+    expect((await f.config.getMessage!(message.key))?.documentMessage?.directPath).toBe("/encrypted-media");
+    expect(downloads).toBe(1); expect(readdirSync(join(f.dir,"media"))).toEqual([]);
+    const db = new Database(join(f.dir,"linked.sqlite"),{ readonly: true });
+    try { expect(db.query("SELECT count(*) AS n FROM downloads").get()).toEqual({ n: 0 }); }
+    finally { db.close(); }
+  } finally { f.close(); }
+});
+
 test("wrapped images, videos, voices, documents and stickers retain downloadable metadata", () => {
   for (const kind of ["imageMessage","videoMessage","audioMessage","documentMessage","stickerMessage"]) {
     const content = { [kind]: { mediaKey: Buffer.from("key"), directPath: "/media", mimetype: "audio/ogg; codecs=opus", ptt: true, fileName: "x".repeat(300) } };

@@ -224,7 +224,7 @@ const contextNames=new Map<string,string>();
 let sessions:AgentSession[]=[],activeSession:AgentSession|null=null,contextJids:string[]=[],view:'chat'|'agent'='agent';
 let agentAbort:AbortController|null=null;
 let savePending=false,unsaved=false,inspectorVersion=0;
-const toolLabels:Record<string,string>={getDashboardSummary:'قراءة ملخص المكتب',searchConversations:'البحث في المحادثات',getConversation:'قراءة المحادثة',searchMessages:'البحث في الرسائل والمرفقات',downloadAttachment:'استرجاع المرفق من واتساب',updateConversation:'تحديث تفاصيل المحادثة',addNote:'إضافة ملاحظة',updateNote:'تعديل ملاحظة'};
+const toolLabels:Record<string,string>={getDashboardSummary:'قراءة ملخص المكتب',searchConversations:'البحث في المحادثات',searchContacts:'البحث في جهات الاتصال وأرقام الهواتف',getGroupMembers:'قراءة بيانات أعضاء المجموعة',getConversation:'قراءة المحادثة',searchMessages:'البحث في الرسائل والمرفقات',downloadAttachment:'استرجاع المرفق من واتساب',updateConversation:'تحديث تفاصيل المحادثة',addNote:'إضافة ملاحظة',updateNote:'تعديل ملاحظة'};
 function busyNavigation(){if(agentAbort||savePending){toast('أوقف الاستجابة قبل تغيير المحادثة.');return true;}if(unsaved){toast('احفظ الجلسة أولاً باستخدام إعادة حفظ الجلسة.');return true;}return false;}
 function closeNavigation(){$('#navigation').classList.remove('navigation-open');$('#open-navigation').setAttribute('aria-expanded','false');}
 $('#open-navigation').onclick=()=>{$('#navigation').classList.add('navigation-open');$('#open-navigation').setAttribute('aria-expanded','true');};

@@ -12,11 +12,12 @@ function fixture() {
   const archive = join(dir, "archive.sqlite"), crm = join(dir, "crm.sqlite");
   const db = new Database(archive);
   db.exec(`CREATE TABLE chats(jid TEXT PRIMARY KEY,name TEXT,kind TEXT,last_message_at INTEGER,unread_count INTEGER,removed INTEGER DEFAULT 0,hidden INTEGER DEFAULT 0,deleted_at INTEGER);
-    CREATE TABLE contacts(jid TEXT PRIMARY KEY,full_name TEXT,phone TEXT,about_text TEXT,business_name TEXT,deleted_at INTEGER);
+    CREATE TABLE contacts(jid TEXT PRIMARY KEY,full_name TEXT,phone TEXT,about_text TEXT,business_name TEXT,deleted_at INTEGER,first_name TEXT,last_name TEXT,username TEXT,lid TEXT);
+    CREATE TABLE group_participants(group_jid TEXT,user_jid TEXT,contact_name TEXT,first_name TEXT,is_admin INTEGER,is_active INTEGER,deleted_at INTEGER);
     CREATE TABLE messages(rowid INTEGER PRIMARY KEY,event_id TEXT,chat_jid TEXT,sender_name TEXT,from_me INTEGER,ts INTEGER,text TEXT,message_type TEXT,media_type TEXT,media_title TEXT,deleted_at INTEGER);
     INSERT INTO chats(jid,name,kind,last_message_at,unread_count) VALUES ('a','Alice','dm',100,1),('g','Team','group',90,0),('hidden','Hidden','dm',100,0),('removed','Removed','dm',100,0),('deleted','Deleted','dm',100,0),('status','Status','status',100,0);
     UPDATE chats SET hidden=1 WHERE jid='hidden'; UPDATE chats SET removed=1 WHERE jid='removed'; UPDATE chats SET deleted_at=1 WHERE jid='deleted';
-    INSERT INTO contacts VALUES('a','Alice Adams','15551234',NULL,NULL,NULL);`);
+    INSERT INTO contacts(jid,full_name,phone,about_text,business_name,deleted_at) VALUES('a','Alice Adams','15551234',NULL,NULL,NULL);`);
   const insert = db.query("INSERT INTO messages(event_id,chat_jid,sender_name,from_me,ts,text) VALUES(?,?,'Alice',0,?,?)");
   for (let i = 1; i <= 65; i++) insert.run(`m${i}`, "a", i, i === 1 ? "invoice 100%_paid" : `invoice ${i}`);
   for (const jid of ["g", "hidden", "removed", "deleted", "status"]) insert.run(jid, jid, 99, "invoice excluded");
@@ -73,6 +74,132 @@ test("agent tools search live archives, paginate, emit sources and persist valid
     expect(() => store.searchMessages(new URLSearchParams("q=x&limit=0"))).toThrow(InputError);
     expect(() => store.searchMessages(new URLSearchParams("q=x&offset=-1"))).toThrow(InputError);
     expect(() => store.searchMessages(new URLSearchParams("q=x&sql=DELETE"))).toThrow(InputError);
+  } finally { store.close(); rmSync(f.dir, { recursive: true, force: true }); }
+});
+
+test("contact search returns contact fields, literal matches and paginated dashboard or scoped contacts", async () => {
+  const f = fixture(), db = new Database(f.archive);
+  db.exec(`UPDATE contacts SET first_name='Alice',last_name='Adams',username='alice_handle',lid='alice@lid',about_text='Available',business_name='Acme 100%_Shop' WHERE jid='a';
+    INSERT INTO contacts(jid,full_name,first_name,last_name,phone,business_name,username,lid) VALUES
+      ('b','Bob Baker','Robert','Baker','15559876','Bakery','bob_handle','bob@lid'),
+      ('former','Former Member',NULL,NULL,NULL,NULL,NULL,NULL),
+      ('gone','Deleted Contact',NULL,NULL,'999',NULL,NULL,NULL),
+      ('outside','No Direct Chat',NULL,NULL,NULL,'Acme 100XXShop',NULL,NULL);
+    UPDATE contacts SET deleted_at=1 WHERE jid='gone';
+    INSERT INTO group_participants(group_jid,user_jid,is_active,deleted_at) VALUES
+      ('g','bob@lid',1,NULL),('g','former',0,NULL),('g','gone',1,NULL),('g','outside',1,1),('g','opaque@lid',1,NULL);`);
+  db.close();
+  const store = new Store(f.archive, f.crm);
+  const call = async (scope: string | string[] | undefined, input: unknown): Promise<any> => {
+    const tools = createAgentTools(store, () => {}, scope);
+    expect(tools).toHaveProperty("searchContacts");
+    const execute = (tools as Record<string, any>).searchContacts.execute;
+    return await execute(input, { toolCallId: "contacts", messages: [] });
+  };
+  try {
+    const all = await call(undefined, {});
+    expect(all.success).toBe(true);
+    expect(all.data.total).toBe(4);
+    expect(all.data.contacts.map((c: any) => c.jid).sort()).toEqual(["a", "b", "former", "outside"]);
+    expect(all.data.contacts.find((c: any) => c.jid === "a")).toEqual({
+      jid: "a", full_name: "Alice Adams", first_name: "Alice", last_name: "Adams", phone: "15551234",
+      business_name: "Acme 100%_Shop", username: "alice_handle", lid: "alice@lid", about_text: "Available",
+    });
+    for (const q of ["Alice Adams", "Alice", "Adams", "15551234", "alice_handle", "100%_"]) {
+      const result = await call(undefined, { q });
+      expect(result).toMatchObject({ success: true, data: { total: 1, contacts: [{ jid: "a" }] } });
+    }
+    expect((await call(undefined, { q: "Robert" })).data.contacts.map((c: any) => c.jid)).toEqual(["b"]);
+    for (const q of ["' OR 1=1 --", "Deleted Contact"]) expect((await call(undefined, { q })).data.total).toBe(0);
+    const page = await call(undefined, { limit: 1, offset: 1 });
+    expect(page.data.total).toBe(4);
+    expect(page.data.contacts).toEqual(all.data.contacts.slice(1, 2));
+    expect((await call(undefined, { offset: 4 })).data.contacts).toEqual([]);
+    for (const scope of ["a", ["a"], "alice@lid"] as const) {
+      // A direct chat may itself use the contact's LID.
+      if (scope === "alice@lid") {
+        const archive = new Database(f.archive);
+        archive.exec("INSERT INTO chats(jid,name,kind) VALUES('alice@lid','Alice LID','dm')"); archive.close();
+      }
+      expect((await call(typeof scope === "string" ? scope : [...scope], {})).data.contacts.map((c: any) => c.jid)).toEqual(["a"]);
+    }
+    expect((await call("g", {})).data.contacts.map((c: any) => c.jid)).toEqual(["b"]);
+    const scoped = await call(["a", "g", "a"], {});
+    expect(scoped.data.total).toBe(2);
+    expect(scoped.data.contacts.map((c: any) => c.jid).sort()).toEqual(["a", "b"]);
+    expect((await call(["a", "g"], { limit: 1, offset: 1 })).data.contacts).toEqual(scoped.data.contacts.slice(1, 2));
+    expect((await call("g", { q: "No Direct Chat" })).data.total).toBe(0);
+    for (const input of [{ limit: 0 }, { limit: 201 }, { offset: -1 }, { offset: 0.5 }, { q: 1 }, { q: "bad\0query" }, { sql: "DELETE" }]) {
+      expect((await call(undefined, input)).success).toBe(false);
+    }
+  } finally { store.close(); rmSync(f.dir, { recursive: true, force: true }); }
+});
+
+test("group members resolve contacts and LIDs, filter and paginate, enforce scope and report unavailable tables", async () => {
+  const f = fixture(), db = new Database(f.archive);
+  db.exec(`INSERT INTO contacts(jid,full_name,phone,lid,deleted_at) VALUES
+      ('b','Bob Baker','15559876','bob@lid',NULL),('gone','Deleted Name','999',NULL,1);
+    INSERT INTO chats(jid,name,kind,hidden,removed,deleted_at) VALUES
+      ('g-hidden','Hidden Group','group',1,0,NULL),('g-removed','Removed Group','group',0,1,NULL),('g-deleted','Deleted Group','group',0,0,1);
+    INSERT INTO group_participants VALUES
+      ('g','a','Wrong Alice','Wrong',1,1,NULL),('g','bob@lid','Wrong Bob',NULL,0,1,NULL),
+      ('g','opaque@lid','Member 100%_',NULL,0,1,NULL),('g','first-only',NULL,'First Only',0,1,NULL),
+      ('g','123456789@lid',NULL,NULL,0,1,NULL),('g','gone','Deleted Contact Fallback',NULL,0,1,NULL),
+      ('g','former','Former Member',NULL,0,0,NULL),('g','tombstone','Deleted Participant',NULL,0,1,1);`);
+  db.close();
+  const store = new Store(f.archive, f.crm), events: AgentEvent[] = [];
+  const call = async (input: unknown, scope?: string | string[]): Promise<any> => {
+    const tools = createAgentTools(store, e => events.push(e), scope);
+    expect(tools).toHaveProperty("getGroupMembers");
+    return await (tools as Record<string, any>).getGroupMembers.execute(input, { toolCallId: "members", messages: [] });
+  };
+  try {
+    const result = await call({ jid: "g" });
+    expect(result.success).toBe(true);
+    expect(result.data.total).toBe(6);
+    const members = result.data.members;
+    for (const member of [
+      { user_jid: "a", name: "Alice Adams", phone: "15551234", is_admin: true, is_active: true },
+      { user_jid: "bob@lid", name: "Bob Baker", phone: "15559876", is_admin: false, is_active: true },
+      { user_jid: "opaque@lid", name: "Member 100%_", phone: null, is_admin: false, is_active: true },
+      { user_jid: "first-only", name: "First Only", phone: null, is_admin: false, is_active: true },
+      { user_jid: "123456789@lid", name: "123456789@lid", phone: null, is_admin: false, is_active: true },
+      { user_jid: "gone", name: "Deleted Contact Fallback", phone: null, is_admin: false, is_active: true },
+    ]) expect(members.find((m: any) => m.user_jid === member.user_jid)).toEqual(member);
+    expect(events).toContainEqual({ type: "source", jid: "g", name: "Team" });
+    for (const q of ["Bob Baker", "15559876", "100%_", "First Only"]) {
+      expect((await call({ jid: "g", q })).data.total).toBe(1);
+    }
+    for (const q of ["' OR 1=1 --", "Deleted Participant", "Deleted Name", "999", "Former Member"]) {
+      expect((await call({ jid: "g", q })).data.total).toBe(0);
+    }
+    const former = await call({ jid: "g", activeOnly: false });
+    expect(former.data.total).toBe(7);
+    expect(former.data.members).toContainEqual({ user_jid: "former", name: "Former Member", phone: null, is_admin: false, is_active: false });
+    expect((await call({ jid: "g", activeOnly: false, q: "Deleted Participant" })).data.total).toBe(0);
+    const page = await call({ jid: "g", offset: 1, limit: 2 });
+    expect(page.data.total).toBe(6);
+    expect(page.data.members).toEqual(members.slice(1, 3));
+    expect((await call({ jid: "g", offset: 6 })).data.members).toEqual([]);
+    for (const scope of ["g", ["g"], ["a", "g"]]) {
+      expect((await call({ jid: "g" }, scope)).data).toEqual(result.data);
+    }
+    events.length = 0;
+    for (const scope of ["a", ["a"]]) expect((await call({ jid: "g" }, scope)).success).toBe(false);
+    for (const jid of ["missing", "a", "hidden", "removed", "deleted", "status", "g-hidden", "g-removed", "g-deleted"]) {
+      expect((await call({ jid })).success).toBe(false);
+    }
+    for (const input of [{}, { jid: "" }, { jid: "bad\0jid" }, { jid: "g", activeOnly: "false" },
+      { jid: "g", limit: 0 }, { jid: "g", limit: 201 }, { jid: "g", offset: -1 }, { jid: "g", offset: 0.5 },
+      { jid: "g", q: 1 }, { jid: "g", q: "bad\0query" }, { jid: "g", sql: "DELETE" }]) {
+      expect((await call(input)).success).toBe(false);
+    }
+    expect(events.some(e => e.type === "source")).toBe(false);
+    const archive = new Database(f.archive);
+    archive.exec("DROP TABLE group_participants"); archive.close();
+    const unavailable = await call({ jid: "g" });
+    expect(unavailable.success).toBe(false);
+    expect(unavailable.error).toMatch(/(group|participant|member).*(unavailable|missing|sync|support|archive)|(?:sync|missing).*group/i);
   } finally { store.close(); rmSync(f.dir, { recursive: true, force: true }); }
 });
 
