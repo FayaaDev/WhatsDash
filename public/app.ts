@@ -16,7 +16,7 @@ type Note = { id:number; body:string; created_at:string };
 type Detail = { chat:Chat; messages:Message[]; notes:Note[]; hasMore:boolean; nextBefore:string|null };
 type Status = { connected:boolean; archivePath:string; installed:boolean; syncing:boolean; lastSync:string|null; timezone:string; error?:string; counts:Record<string,number>; messageCount:number; contactCount:number };
 const $ = <T extends HTMLElement = HTMLElement>(selector:string) => document.querySelector<T>(selector)!;
-type Control = HTMLElement & { value:string; disabled:boolean; loading:boolean; show:()=>void; hide:()=>void };
+type Control = HTMLElement & { value:string; disabled:boolean; loading:boolean; updateComplete:Promise<boolean>; show:()=>void; hide:()=>void };
 const icons = { Inbox, CircleDot, Clock3, CircleCheck, CalendarDays, HardDrive, ChevronRight, MessagesSquare, Headset, Search, RefreshCw, Download, ContactRound, ArrowUpRight, ArrowLeft, ArrowUp, PanelLeft, Ellipsis, PanelRight, X, Trash2, Plus, FileText, Image, Mic, Video, Users, Check, CheckCheck };
 function drawIcons(){ createIcons({ icons, nameAttr:'data-icon', attrs:{'stroke-width':1.7,'aria-hidden':'true'} }); }
 const escape = (value:unknown) => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
@@ -33,8 +33,8 @@ const arabic = new Map<string,string>([
 function translateUi(root:ParentNode=document.body){
   const translate=(value:string)=>arabic.get(value.trim());
   const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
-  for(let node=walker.nextNode();node;node=walker.nextNode()){if(node.parentElement?.closest('[dir="auto"]'))continue;const value=translate(node.textContent||'');if(value)node.textContent=value;}
-  root.querySelectorAll<HTMLElement>('[aria-label],[placeholder],[title]').forEach(element=>['aria-label','placeholder','title'].forEach(attribute=>{const value=translate(element.getAttribute(attribute)||'');if(value)element.setAttribute(attribute,value);}));
+  for(let node=walker.nextNode();node;node=walker.nextNode()){if(node.parentElement?.closest('[dir="auto"],[translate="no"]'))continue;const value=translate(node.textContent||'');if(value)node.textContent=value;}
+  root.querySelectorAll<HTMLElement>('[aria-label],[placeholder],[title]').forEach(element=>{if(element.closest('[translate="no"]'))return;['aria-label','placeholder','title'].forEach(attribute=>{const value=translate(element.getAttribute(attribute)||'');if(value)element.setAttribute(attribute,value);});});
 }
 const title = (value:string) => ({all:'كل المحادثات',open:'مفتوحة',pending:'قيد المتابعة',resolved:'مكتملة',followups:'متابعات'}[value] || value.charAt(0).toUpperCase()+value.slice(1));
 const date = (value:number|string|null, options:Intl.DateTimeFormatOptions = {month:'short',day:'numeric'}) => {
@@ -304,36 +304,95 @@ async function showInspector(jid?:string){
 }
 $('#details-button').onclick=()=>void showInspector();
 $('#new-session').onclick=()=>void newSession();
-let mentionVersion=0,mentionStart=-1,mentionEnd=-1;
-function hideMentions(){++mentionVersion;$('#mention-results').hidden=true;mentionStart=-1;mentionEnd=-1;}
+let mentionVersion=0,mentionStart=-1,mentionEnd=-1,mentionCandidate:Chat|null=null;
+let mentionTimer:ReturnType<typeof setTimeout>;
+function hideMentions(){clearTimeout(mentionTimer);++mentionVersion;$('#mention-ghost').hidden=true;$('#mention-status').textContent='';mentionStart=-1;mentionEnd=-1;mentionCandidate=null;}
+function currentMention(){
+  const textarea=$<Control>('#agent-input').shadowRoot?.querySelector('textarea');
+  return textarea&&mentionStart>=0&&textarea.selectionStart===mentionEnd&&textarea.selectionEnd===mentionEnd&&mentionEnd===textarea.value.length&&textarea.value[mentionStart]==='@';
+}
+function positionMention(){
+  const textarea=$<Control>('#agent-input').shadowRoot?.querySelector('textarea'),ghost=$('#mention-ghost');
+  ghost.hidden=true;if(!textarea||!mentionCandidate||mentionStart<0||document.activeElement?.id!=='agent-input')return;
+  const mirror=$('#mention-mirror'),style=getComputedStyle(textarea),rect=textarea.getBoundingClientRect(),parent=ghost.parentElement!.getBoundingClientRect();
+  for(const key of ['font','lineHeight','letterSpacing','padding','border','boxSizing','direction','textAlign','tabSize'] as const)mirror.style[key]=style[key];
+  Object.assign(mirror.style,{width:`${rect.width}px`,left:`${rect.left-parent.left}px`,top:`${rect.top-parent.top}px`});
+  mirror.textContent=textarea.value;
+  const range=document.createRange();range.setStart(mirror.firstChild!,mentionEnd);range.collapse(true);
+  const caret=range.getBoundingClientRect(),q=textarea.value.slice(mentionStart+1,mentionEnd),name=mentionCandidate.name;
+  const suffix=name.toLocaleLowerCase().startsWith(q.toLocaleLowerCase())?name.slice(q.length):` · ${name}`;
+  const firstLetter=(q||name).match(/\p{Letter}/u)?.[0]||'',rtl=/\p{Script=Arabic}/u.test(firstLetter),x=caret.left-parent.left-textarea.scrollLeft,y=caret.top-parent.top-textarea.scrollTop;
+  if(y<rect.top-parent.top||y+caret.height>rect.bottom-parent.top)return;
+  $('#mention-completion').textContent=suffix;
+  Object.assign(ghost.style,{left:`${x}px`,top:`${y}px`,lineHeight:`${caret.height}px`,maxWidth:`${Math.max(0,rtl?x:parent.width-x)}px`,direction:rtl?'rtl':'ltr',transform:rtl?'translateX(-100%)':'none'});
+  ghost.setAttribute('aria-label',name);ghost.hidden=false;
+}
 async function findMentions(q:string){
   if(agentAbort)return;
-  const version=++mentionVersion;$('#mention-results').hidden=false;$('#mention-status').textContent='جارٍ البحث…';
+  const version=++mentionVersion;$('#mention-status').textContent='جارٍ البحث…';
   try{const result=await api<{chats:Chat[]}>(`/chats?${new URLSearchParams({q,limit:'20'})}`);if(version!==mentionVersion)return;
-    const available=result.chats.filter(c=>!contextJids.includes(c.jid));for(const c of result.chats)contextNames.set(c.jid,c.name);
-    $('#mention-picker').innerHTML=available.map(c=>`<sl-option value="${escape(c.jid)}" dir="auto">${escape(c.name)} · ${escape(c.phone||c.jid)}</sl-option>`).join('');
-    $<Control>('#mention-picker').value='';$('#mention-status').textContent=available.length?'اختر محادثة. يمكنك إضافة أكثر من شخص.':'لا توجد محادثات مطابقة.';
+    const available=result.chats.filter(c=>!contextJids.includes(c.jid)&&(c.name.toLocaleLowerCase().includes(q.toLocaleLowerCase())||c.phone?.includes(q)));
+    mentionCandidate=available.find(c=>c.name.toLocaleLowerCase().startsWith(q.toLocaleLowerCase()))||available[0]||null;
+    if(mentionCandidate)contextNames.set(mentionCandidate.jid,mentionCandidate.name);
+    $('#mention-status').textContent=mentionCandidate?`${mentionCandidate.name}. اضغط Tab أو Enter للإكمال، أو Escape للإلغاء.`:'لا توجد محادثات مطابقة.';positionMention();
   }catch(e){if(version===mentionVersion)$('#mention-status').textContent='تعذر البحث. اكتب @ للمحاولة مجدداً.';}
 }
-$('#agent-input').addEventListener('sl-input',()=>{
+function updateMentions(){
   const textarea=$<Control>('#agent-input').shadowRoot?.querySelector('textarea');if(!textarea)return;
+  textarea.dir='auto';
   const before=textarea.value.slice(0,textarea.selectionStart),match=/(?:^|\s)@([^@\n]{0,80})$/.exec(before);
-  if(!match){hideMentions();return;}mentionStart=before.lastIndexOf('@');mentionEnd=textarea.selectionStart;void findMentions(match[1]!);
-});
-$('#mention-button').onclick=()=>{if(busyNavigation())return;mentionStart=-1;mentionEnd=-1;void findMentions('').then(()=>$<Control>('#mention-picker').focus());};
-$('#mention-picker').addEventListener('sl-change',()=>{
-  const jid=$<Control>('#mention-picker').value;if(!jid||contextJids.includes(jid)||busyNavigation())return;
+  // ponytail: ghost completion is end-of-draft only; use rich text for mid-draft completion.
+  if(!match||textarea.selectionStart!==textarea.value.length||textarea.selectionStart!==textarea.selectionEnd){hideMentions();return;}
+  clearTimeout(mentionTimer);++mentionVersion;mentionStart=before.lastIndexOf('@');mentionEnd=textarea.selectionStart;
+  mentionCandidate=null;$('#mention-ghost').hidden=true;$('#mention-status').textContent='جارٍ البحث…';
+  mentionTimer=setTimeout(()=>void findMentions(match[1]!),120);
+}
+$('#agent-input').addEventListener('sl-input',updateMentions);
+$('#agent-input').addEventListener('sl-focus',updateMentions);
+$('#agent-input').addEventListener('click',updateMentions);
+$('#agent-input').addEventListener('keyup',event=>{if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes((event as KeyboardEvent).key))updateMentions();});
+$('#agent-input').addEventListener('sl-blur',()=>{$('#mention-ghost').hidden=true;});
+$('#agent-input').addEventListener('scroll',positionMention,true);
+new ResizeObserver(positionMention).observe($('#agent-input'));
+$('#mention-button').onclick=async()=>{
+  if(busyNavigation())return;
+  const input=$<Control>('#agent-input'),textarea=input.shadowRoot?.querySelector('textarea');if(!textarea)return;
+  const start=textarea.selectionStart,end=textarea.selectionEnd,prefix=start&&!/\s/.test(input.value[start-1]!)?' @':'@';
+  input.value=input.value.slice(0,start)+prefix+input.value.slice(end);input.focus();
+  await input.updateComplete;
+  textarea.setSelectionRange(start+prefix.length,start+prefix.length);updateMentions();
+};
+async function selectMention(jid:string){
+  if(!currentMention()||$('#mention-ghost').hidden){hideMentions();return;}
+  if(!jid||contextJids.includes(jid)||busyNavigation())return;
   if(contextJids.length>=20){toast('يمكن إضافة 20 محادثة كحد أقصى.');return;}
-  const input=$<Control>('#agent-input');if(mentionStart>=0)input.value=input.value.slice(0,mentionStart)+(contextNames.get(jid)||jid)+input.value.slice(mentionEnd);
+  const input=$<Control>('#agent-input'),caret=mentionStart;
+  input.value=input.value.slice(0,mentionStart)+input.value.slice(mentionEnd);
   changeContexts([...contextJids,jid]);hideMentions();input.focus();
+  await input.updateComplete;
+  input.shadowRoot?.querySelector('textarea')?.setSelectionRange(caret,caret);
+}
+$('#mention-ghost').addEventListener('mousedown',event=>event.preventDefault());
+$('#mention-ghost').onclick=()=>{if(mentionCandidate)void selectMention(mentionCandidate.jid);};
+$('#agent-input').addEventListener('keydown',event=>{
+  const e=event as KeyboardEvent;if(e.isComposing)return;
+  if(mentionStart>=0&&!currentMention())hideMentions();
+  if(mentionStart>=0){
+    if(e.key==='Escape'){e.preventDefault();hideMentions();return;}
+    if(e.key==='Tab'&&e.shiftKey){hideMentions();return;}
+    if((e.key==='Enter'&&!e.shiftKey)||e.key==='Tab'){
+      if((mentionCandidate&&!$('#mention-ghost').hidden)||e.key==='Enter'){e.preventDefault();if(mentionCandidate&&!$('#mention-ghost').hidden)void selectMention(mentionCandidate.jid);return;}
+      hideMentions();
+    }
+  }
+  if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();$<HTMLFormElement>('#agent-form').requestSubmit();}
 });
-$('#agent-input').addEventListener('keydown',event=>{const e=event as KeyboardEvent;if(e.key==='Escape')hideMentions();if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&$('#mention-results').hidden){e.preventDefault();$<HTMLFormElement>('#agent-form').requestSubmit();}});
 $('#agent-stop').onclick=()=>agentAbort?.abort();
 $('#agent-form').onsubmit=async event=>{
   event.preventDefault();
   const input=$<Control>('#agent-input'),content=input.value.trim();
   if(!content||agentAbort||savePending||unsaved)return;
-  if(!$('#mention-results').hidden){toast('اختر المحادثة المشار إليها، أو اضغط Escape لإلغاء الإشارة.');return;}
+  if(mentionStart>=0){toast('اختر المحادثة المشار إليها، أو اضغط Escape لإلغاء الإشارة.');return;}
   if(agentHistory.length>196||agentHistory.reduce((n,m)=>n+m.content.length,0)+content.length>32000){toast('وصلت الجلسة إلى حدها. ابدأ جلسة جديدة للمتابعة.');return;}
   view='agent';if(!agentHistory.length)$('#agent-messages').replaceChildren();setView();
   agentAbort=new AbortController();

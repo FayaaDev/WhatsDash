@@ -62,8 +62,11 @@
 .context-chip { display:flex; align-items:center; gap:2px; background:var(--soft); border-radius:6px; max-width:100%; }
 .context-chip button { border:0; background:none; color:var(--green); padding:5px 8px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .context-chip .icon-button { padding:0; width:30px; height:30px; }
-#mention-results { padding:10px 0; }
-#mention-status { font-size:12px; color:var(--muted); margin:4px 0 0; }
+.mention-composer { position:relative; overflow:hidden; }
+#mention-mirror { position:absolute; visibility:hidden; white-space:pre-wrap; overflow-wrap:break-word; unicode-bidi:plaintext; pointer-events:none; }
+#mention-ghost { position:absolute; padding:0; border:0; background:transparent; color:var(--muted); opacity:.65; font:inherit; white-space:pre; overflow:hidden; text-overflow:ellipsis; cursor:pointer; }
+#mention-ghost kbd { font:inherit; font-size:10px; border:1px solid var(--line); border-radius:3px; padding:0 3px; }
+.mention-status { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 .agent-progress { color:var(--muted); font-size:13px; margin:4px 0; }
 .agent-error { color:#8b2929; line-height:1.7; margin:8px 0; }
 .composer-help { font-size:11px; color:var(--muted); margin:8px 0 0; text-align:center; }

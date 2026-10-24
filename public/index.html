@@ -41,8 +41,12 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
         <sl-button id="retry-save" size="small" hidden>إعادة حفظ الجلسة</sl-button>
         <form id="agent-form">
           <div id="context-chips" class="context-chips" aria-label="المحادثات في النطاق"></div>
-          <sl-textarea id="agent-input" label="اسأل منفذ" placeholder="اسأل عن محادثاتك، أو اكتب @ لإضافة شخص…" rows="2" resize="auto" maxlength="12000"></sl-textarea>
-          <div id="mention-results" hidden><sl-select id="mention-picker" label="اختر محادثة لإضافتها" placeholder="اختر شخصاً أو مجموعة" size="small"></sl-select><p id="mention-status" role="status"></p></div>
+          <div class="mention-composer">
+            <sl-textarea id="agent-input" label="اسأل منفذ" placeholder="اسأل عن محادثاتك، أو اكتب @ لإضافة شخص…" rows="2" resize="auto" maxlength="12000"></sl-textarea>
+            <div id="mention-mirror" aria-hidden="true"></div>
+            <button id="mention-ghost" type="button" tabindex="-1" translate="no" hidden><span id="mention-completion"></span> <kbd>Tab</kbd></button>
+          </div>
+          <p id="mention-status" role="status" class="mention-status" translate="no"></p>
           <div class="agent-actions"><span id="agent-context"></span><sl-button id="mention-button" size="small" aria-label="إضافة محادثة إلى النطاق">@ إضافة محادثة</sl-button><sl-button id="agent-stop" size="small" hidden>إيقاف</sl-button><sl-button id="agent-send" type="submit" variant="primary" size="small"><i slot="prefix" data-icon="arrow-up"></i>إرسال</sl-button></div>
         </form>
         <p class="composer-help">المساعد لا يرسل رسائل واتساب. تُرسل نتائج البحث ذات الصلة إلى مزوّد النموذج.</p>
