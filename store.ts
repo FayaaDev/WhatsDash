@@ -1,4 +1,4 @@
-import { Database } from "bun:sqlite";
+import { constants, Database } from "bun:sqlite";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { homedir } from "node:os";
@@ -54,7 +54,9 @@ export class Store {
   constructor(public archivePath: string, crmPath: string) {
     this.archivePath = resolve(archivePath);
     mkdirSync(dirname(resolve(crmPath)), { recursive: true });
-    this.db = new Database(crmPath, { create: true });
+    // Linux SQLite needs URI support enabled to honor mode=ro on ATTACH.
+    const flags = constants.SQLITE_OPEN_READWRITE | constants.SQLITE_OPEN_CREATE | constants.SQLITE_OPEN_URI;
+    this.db = new Database(crmPath, flags);
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS chat_state (
         jid TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT 'open',

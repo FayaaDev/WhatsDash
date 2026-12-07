@@ -32,7 +32,8 @@ async function sync(binary: string) {
   syncing = true; syncError = undefined;
   try {
     // Discard CLI output: diagnostics can include private source data.
-    const child = Bun.spawn([binary, "--json", "--db", archivePath, "sync"], { stdout: "ignore", stderr: "ignore" });
+    const source = process.env.WACRAWL_SOURCE;
+    const child = Bun.spawn([binary, "--json", "--db", archivePath, ...(source ? ["--source", source] : []), "sync"], { stdout: "ignore", stderr: "ignore" });
     const code = await child.exited;
     if (code !== 0) syncError = `wacrawl sync failed (exit ${code}). Check source access and account binding.`;
     else lastSync = new Date().toISOString();
@@ -49,7 +50,7 @@ function startAutoSync() {
 const port = Number(process.env.PORT || 3000);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid PORT");
 Bun.serve({
-  hostname: "127.0.0.1", port,
+  hostname: process.env.HOST || "127.0.0.1", port,
   async fetch(req, server) {
     try {
       const url = new URL(req.url), path = url.pathname;

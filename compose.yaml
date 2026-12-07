@@ -1,0 +1,24 @@
+services:
+  whatsdash:
+    build: .
+    ports:
+      - "127.0.0.1:3000:3000"
+    env_file:
+      - path: .env.local
+        required: false
+    environment:
+      HOST: 0.0.0.0
+      PORT: 3000
+      WACRAWL_DB: /archive/wacrawl.db
+      WACRAWL_SOURCE: &whatsapp-source "${HOME}/Library/Group Containers/group.net.whatsapp.WhatsApp.shared"
+      CRM_DB: /app/data/crm.sqlite
+      WHATSAPP_DATA_DIR: /app/data/whatsapp
+    volumes:
+      - ./data:/app/data
+      - ${HOME}/.wacrawl:/archive
+      - type: bind
+        source: *whatsapp-source
+        target: *whatsapp-source
+        read_only: true
+        bind:
+          create_host_path: false

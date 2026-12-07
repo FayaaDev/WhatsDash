@@ -63,14 +63,22 @@ On first launch, choose **Import WhatsApp** to import local history. Use **Sync 
 
 If importing fails, check that WhatsApp Desktop has local history and that `wacrawl` can access its storage and is bound to the intended account.
 
+### Docker
+
+Run `docker compose up --build` and open **http://127.0.0.1:3000**. The container reads the existing archive from `~/.wacrawl` and stores CRM data and linked-device files in `./data`. Optional AI settings in `.env.local` are passed to the container; container data paths are configured in `compose.yaml`.
+
+The image includes `wacrawl` and mounts the macOS WhatsApp Desktop data directory read-only for imports and sync. WhatsApp Desktop must already be installed, and Docker must have permission to read that directory. If you change the WhatsApp source path in `compose.yaml`, keep the container path the same as the host path: wacrawl checks it against the existing archive’s source binding. The archive directory is writable for imports and SQLite WAL sidecars; the app attaches the archive read-only. Himalaya is not included, so email sending is unavailable in the supplied image.
+
 ## Configuration
 
 Bun automatically loads `.env.local` from the project directory. Create it only for settings you need to override, then restart the server after changing it.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `PORT` | `3000` | Local HTTP port; the server binds to `127.0.0.1`. |
+| `PORT` | `3000` | HTTP port. |
+| `HOST` | `127.0.0.1` | HTTP bind address; Docker sets this to `0.0.0.0`. |
 | `WACRAWL_DB` | `~/.wacrawl/wacrawl.db` | WhatsApp history archive. |
+| `WACRAWL_SOURCE` | Unset | Optional WhatsApp Desktop source directory passed to `wacrawl`. |
 | `CRM_DB` | `./data/crm.sqlite` | SQLite database for CRM records and saved agent sessions. |
 | `WHATSAPP_DATA_DIR` | `./data/whatsapp` | Linked-device credentials, message metadata, and downloaded media. |
 | `OPENAI_API_KEY` | Unset | AI provider API key. |
